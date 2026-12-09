@@ -2,6 +2,7 @@
 
 import json
 
+import numpy as np
 import pandas as pd
 import pytest
 
@@ -12,7 +13,7 @@ from dcem.cli import main as cli_main
 def test_eses_has_six_council_areas():
     eses = list_locations("ESES")
     assert len(eses) == 6
-    assert {l.region for l in eses} == {"City of Edinburgh", "East Lothian", "Fife",
+    assert {loc.region for loc in eses} == {"City of Edinburgh", "East Lothian", "Fife",
                                         "Midlothian", "Scottish Borders", "West Lothian"}
 
 
@@ -58,6 +59,15 @@ def test_group_and_table():
     res = simulate_group("ESES", 2023, 1.0, weather_source="synthetic")
     t = summary_table(res)
     assert len(t) == 6 and (t["annual_pue"] > 1).all()
+
+
+def test_group_seed_option():
+    same = simulate_group("ESES", 2023, 1.0, weather_source="synthetic")
+    vary = simulate_group("ESES", 2023, 1.0, weather_source="synthetic", vary_seed=True)
+    a, b = (list(r.values()) for r in (same, vary))
+    corr = lambda x, y: np.corrcoef(x.profile["it_load_kw"], y.profile["it_load_kw"])[0, 1]  # noqa: E731
+    assert corr(a[0], a[1]) > 0.99          # same noise; only the solar-time shift differs
+    assert corr(b[0], b[1]) < 0.9
 
 
 def test_cli_run_and_group(tmp_path, capsys):

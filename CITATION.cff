@@ -1,0 +1,27 @@
+cff-version: 1.2.0
+message: "If you use DCEM, please cite it as below."
+title: "DCEM: Data Centre Energy Model"
+abstract: >-
+  Open, physics-based Python tool that generates hourly or half-hourly profiles of
+  data centre electricity demand, cooling, PUE, waste heat and recoverable heat,
+  driven by ERA5 weather, with a district-heating demand limit. Load shape,
+  variability and temperature response are calibrated to UK Power Networks metered
+  data from 82 data centres.
+type: software
+authors:
+  - family-names: Zerai
+    given-names: Mousa
+    affiliation: "School of Engineering, University of Edinburgh"
+    # orcid: "https://orcid.org/0000-0000-0000-0000"   # add your ORCID
+version: 0.2.0
+date-released: "2026-12-10"
+license: MIT
+repository-code: "https://github.com/Mousa-Zerai/DCEM"
+keywords:
+  - data centre
+  - energy modelling
+  - waste heat
+  - district heating
+  - virtual heat plant
+  - PUE
+  - ERA5

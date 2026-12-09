@@ -41,16 +41,13 @@ Notes on choices that differ from the 2024/25 script (``legacy/``)
 from __future__ import annotations
 
 import warnings
-from dataclasses import dataclass, field, asdict, replace
-from typing import Optional
+from dataclasses import asdict, dataclass, replace
 
 import numpy as np
 import pandas as pd
 
 # ── Workload presets ────────────────────────────────────────────────────────
-# Shape parameters of the IT utilisation profile. These are starting values
-# chosen from the literature and the UKPN validation (enterprise); they are
-# meant to be checked against data for each type (see validation/).
+# Shape parameters of the IT utilisation profile for each workload type.
 DC_TYPES: dict[str, dict] = {
     # daily_fourier: (a1, b1, a2, b2), relative to base utilisation, hour h in
     # local mean solar time: S(h) = a1 cos(wh) + b1 sin(wh) + a2 cos(2wh) + b2 sin(2wh),
@@ -59,15 +56,15 @@ DC_TYPES: dict[str, dict] = {
     # (validation/validate_demand_ukpn.py). cloud, ai_training, hpc: literature-based
     # starting values, not yet validated.
     "enterprise": dict(daily_amplitude=0.013, peak_hour=13.0, weekend_drop=0.028,
-                       noise_sd=0.04381, noise_tau_h=5.336, white_sd=0.00279,
-                       daily_fourier=(-0.00658, -0.00786, 0.0029, -0.00136),
-                       dow_profile=(1.00491, 1.0095, 1.01154, 1.00638, 1.00574, 0.98211, 0.97982),
-                       description="Corporate/enterprise. Calibrated to UKPN 2024 (16 sites), tested on 2025."),
+                       noise_sd=0.04242, noise_tau_h=5.336, white_sd=0.00268,
+                       daily_fourier=(-0.00596, -0.00817, 0.00266, -0.00119),
+                       dow_profile=(1.00474, 1.0092, 1.01118, 1.00617, 1.00557, 0.98268, 0.98047),
+                       description="Enterprise. Calibrated to UKPN 2024 (16 sites), tested on 2025."),
     "colocation": dict(daily_amplitude=0.012, peak_hour=13.0, weekend_drop=0.015,
-                       noise_sd=0.02128, noise_tau_h=4.383, white_sd=0.00785,
-                       daily_fourier=(-0.00996, -0.00461, 0.00349, -0.00099),
-                       dow_profile=(1.00181, 1.00591, 1.00538, 1.0039, 1.00262, 0.99103, 0.98936),
-                       description="Multi-tenant colocation. Calibrated to UKPN 2024 (66 sites), tested on 2025."),
+                       noise_sd=0.0206, noise_tau_h=4.38, white_sd=0.00759,
+                       daily_fourier=(-0.00929, -0.00495, 0.00325, -0.00085),
+                       dow_profile=(1.00174, 1.00573, 1.00521, 1.00377, 1.00254, 0.99131, 0.98969),
+                       description="Colocation. Calibrated to UKPN 2024 (66 sites), tested on 2025."),
     "cloud": dict(daily_amplitude=0.05, peak_hour=15.0, weekend_drop=0.01,
                   noise_sd=0.010, noise_tau_h=12.0, white_sd=0.0,
                   daily_fourier=None, dow_profile=None,
@@ -84,7 +81,7 @@ DC_TYPES: dict[str, dict] = {
 
 COOLING_TECH = {
     # typical temperature at which waste heat is available (°C)
-    "air": 30.0,        # hot-aisle / return air
+    "air": 25.0,        # chilled-water return / hot aisle (H&M Stockholm ~20 °C, Meta Odense 27 °C)
     "liquid": 45.0,     # warm-water direct liquid cooling
     "immersion": 50.0,
 }
@@ -103,16 +100,16 @@ class DCParams:
     # IT load shape (None = take from dc_type preset)
     # Daily cycle: give daily_amplitude/peak_hour (one cosine) to override the
     # preset's two-harmonic shape, or daily_fourier directly.
-    daily_amplitude: Optional[float] = None    # absolute utilisation amplitude
-    peak_hour: Optional[float] = None          # local mean solar time, 0-24
-    daily_fourier: Optional[tuple] = None      # (a1, b1, a2, b2), relative to base
+    daily_amplitude: float | None = None    # absolute utilisation amplitude
+    peak_hour: float | None = None          # local mean solar time, 0-24
+    daily_fourier: tuple | None = None      # (a1, b1, a2, b2), relative to base
     # Weekly cycle: weekend_drop (Sat/Sun reduced) or a full Mon..Sun profile
-    weekend_drop: Optional[float] = None
-    dow_profile: Optional[tuple] = None
+    weekend_drop: float | None = None
+    dow_profile: tuple | None = None
     # Stochastic variation: AR(1) drift + white noise (utilisation units)
-    noise_sd: Optional[float] = None           # stationary sd of the AR(1) part
-    noise_tau_h: Optional[float] = None        # correlation time of the AR(1) part (h)
-    white_sd: Optional[float] = None           # sd of the uncorrelated part
+    noise_sd: float | None = None           # stationary sd of the AR(1) part
+    noise_tau_h: float | None = None        # correlation time of the AR(1) part (h)
+    white_sd: float | None = None           # sd of the uncorrelated part
     seasonal_amplitude: float = 0.0            # off by default (see module notes)
     seasonal_peak_doy: int = 15
     u_min: float = 0.05
@@ -128,25 +125,34 @@ class DCParams:
     #   f(T) = 1 + slope_above*max(T - T_b, 0) + slope_below*min(T - T_b, 0)
     # Below T_b the plant is in free cooling and cooling power is ~flat (UKPN).
     cooling_t_base_c: float = 12.0
-    cooling_slope_above: float = 0.030         # per °C above T_b (UKPN 2024)
+    cooling_slope_above: float = 0.027         # per °C above T_b (UKPN 2024, site-weighted)
     cooling_slope_below: float = 0.0           # per °C below T_b
     temp_factor_min: float = 0.5
     temp_factor_max: float = 2.0
-    infra_share: float = 0.2                   # share of design overhead that is fixed
+    infra_share: float = 0.2                   # fixed share of the PUE overhead at mean load
 
-    # Heat
-    it_heat_fraction: float = 0.98
+    # Heat. it_heat_fraction: by energy conservation essentially all IT electricity
+    # is dissipated as heat in the data hall (no net work leaves the building).
+    # cooling_heat_fraction: share of cooling electricity (fans and pumps inside the
+    # captured loop) that adds to the recoverable stream; assumption, range 0-0.3.
+    # recovery_fraction: share of that heat captured for reuse; a design assumption,
+    # ~0.3-0.5 for retrofitted air-cooled sites, higher for liquid cooling. Set per site.
+    it_heat_fraction: float = 1.0
     cooling_heat_fraction: float = 0.10
     recovery_fraction: float = 0.40
     cooling_tech: str = "air"
-    source_temp_c: Optional[float] = None      # None = from cooling_tech
-    hp_supply_temp_c: Optional[float] = None   # set (e.g. 70) to add a heat pump
+    source_temp_c: float | None = None      # None = from cooling_tech
+    hp_supply_temp_c: float | None = None   # set (e.g. 70) to add a heat pump
+    # weather-compensated supply temperature: (T_out_cold, T_sup_cold, T_out_warm,
+    # T_sup_warm), linear in between, flat outside; e.g. (-5, 80, 15, 65). Overrides
+    # hp_supply_temp_c, so COP varies with outdoor temperature.
+    hp_supply_curve: tuple | None = None
     hp_carnot_efficiency: float = 0.5
-    hp_capacity_kw: Optional[float] = None     # heat-pump (or heat-exchanger) output limit
+    hp_capacity_kw: float | None = None     # heat-pump (or heat-exchanger) output limit
 
     seed: int = 42
 
-    def resolved(self) -> "DCParams":
+    def resolved(self) -> DCParams:
         """Copy with preset values filled in and inputs checked."""
         if self.dc_type not in DC_TYPES:
             raise ValueError(f"dc_type must be one of {list(DC_TYPES)}")
@@ -225,7 +231,7 @@ def ar1_noise(n: int, sd: float, tau_h: float, dt_h: float,
 
 
 def utilisation_profile(index: pd.DatetimeIndex, p: DCParams, longitude: float = 0.0,
-                        dt_h: Optional[float] = None) -> np.ndarray:
+                        dt_h: float | None = None) -> np.ndarray:
     """IT utilisation u(t) on a UTC index. ``p`` must be resolved."""
     if dt_h is None:
         dt_h = (index[1] - index[0]) / pd.Timedelta(hours=1) if len(index) > 1 else 1.0
@@ -272,44 +278,59 @@ def cooling_and_infra(it_kw: np.ndarray, t_c: np.ndarray, p: DCParams):
         infra = np.full(n, 0.08 * p.it_capacity_kw * p.pue)
         return cool, infra, {"cooling_coefficient": 0.8 * (p.pue - 1.0)}
 
-    infra_kw = p.infra_share * (p.pue - 1.0) * p.it_capacity_kw
+    # Infrastructure (UPS losses, lighting, security) is a fixed power, sized as a
+    # share of the PUE overhead at the site's mean IT load. Sizing it from full
+    # capacity instead would let it consume the whole overhead at low utilisation
+    # (UK sites run at ~20-30 % of import capacity) and switch cooling off.
+    it_mean = float(it_kw.mean())
+    infra_kw = p.infra_share * (p.pue - 1.0) * it_mean
     if p.pue_mode == "reference":
         # PUE = target when f(T) = 1 (free cooling, T <= T_b) at mean IT power
-        it_mean = float(it_kw.mean())
-        k = (p.pue - 1.0) - infra_kw / it_mean
-        if k < 0:
-            warnings.warn("Fixed infrastructure exceeds the PUE overhead at mean "
-                          "load; infrastructure reduced so the reference PUE holds.")
-            infra_kw, k = (p.pue - 1.0) * it_mean, 0.0
+        k = (1.0 - p.infra_share) * (p.pue - 1.0)
         return k * it_kw * f, np.full(n, infra_kw), {"cooling_coefficient": k}
 
     target_overhead = (p.pue - 1.0) * it_kw.sum()
-    cool_budget = target_overhead - infra_kw * n
-    if cool_budget < 0:
-        warnings.warn("Fixed infrastructure exceeds the PUE overhead at this "
-                      "utilisation; infrastructure reduced so PUE can be met.")
-        infra_kw = target_overhead / n
-        cool_budget = 0.0
+    cool_budget = target_overhead - infra_kw * n          # = (1 - infra_share) x overhead
     k = cool_budget / float((it_kw * f).sum()) if (it_kw * f).sum() > 0 else 0.0
     cool = k * it_kw * f
     infra = np.full(n, infra_kw)
     return cool, infra, {"cooling_coefficient": k}
 
 
-def heat_pump(rec_kw: np.ndarray, p: DCParams):
-    """Optional upgrade of recovered heat to ``hp_supply_temp_c``."""
-    if p.hp_supply_temp_c is None:
+def supply_temperature(p: DCParams, outdoor_temp_c=None):
+    """Network supply temperature per step (°C), or None without a heat pump."""
+    if p.hp_supply_curve is not None:
+        if outdoor_temp_c is None:
+            raise ValueError("hp_supply_curve needs the outdoor temperature")
+        t_cold, s_cold, t_warm, s_warm = p.hp_supply_curve
+        return np.interp(np.asarray(outdoor_temp_c, float), [t_cold, t_warm], [s_cold, s_warm])
+    if p.hp_supply_temp_c is not None:
+        n = 1 if outdoor_temp_c is None else len(outdoor_temp_c)
+        return np.full(n, float(p.hp_supply_temp_c))
+    return None
+
+
+def heat_pump_cop(t_sup, p: DCParams) -> np.ndarray:
+    """COP per step; +inf where no lift is needed (direct use)."""
+    t_sup = np.asarray(t_sup, float)
+    lift = t_sup - p.source_temp_c
+    with np.errstate(divide="ignore", invalid="ignore"):
+        cop = p.hp_carnot_efficiency * (t_sup + 273.15) / lift
+    return np.where(lift > 0, np.clip(cop, 1.5, 8.0), np.inf)
+
+
+def heat_pump(rec_kw: np.ndarray, p: DCParams, outdoor_temp_c=None):
+    """Optional upgrade of recovered heat to the network supply temperature."""
+    t_sup = supply_temperature(p, outdoor_temp_c)
+    if t_sup is None:
         return None
-    t_src, t_sup = p.source_temp_c, p.hp_supply_temp_c
-    if t_sup <= t_src:   # direct use: no lift needed
-        cop = np.inf
-        return {"hp_cop": np.full(len(rec_kw), np.nan),
-                "hp_electricity_kw": np.zeros(len(rec_kw)),
-                "delivered_heat_kw": rec_kw.copy()}
-    cop = p.hp_carnot_efficiency * (t_sup + 273.15) / (t_sup - t_src)
-    cop = float(np.clip(cop, 1.5, 8.0))
-    elec = rec_kw / (cop - 1.0)
-    return {"hp_cop": np.full(len(rec_kw), cop),
+    if len(t_sup) == 1 and len(rec_kw) > 1:
+        t_sup = np.full(len(rec_kw), t_sup[0])
+    cop = heat_pump_cop(t_sup, p)
+    lifted = np.isfinite(cop)
+    elec = np.where(lifted, rec_kw / np.where(lifted, cop - 1.0, 1.0), 0.0)
+    return {"hp_supply_temp_c": t_sup,
+            "hp_cop": np.where(lifted, cop, np.nan),
             "hp_electricity_kw": elec,
             "delivered_heat_kw": rec_kw + elec}
 
@@ -318,9 +339,9 @@ def heat_pump(rec_kw: np.ndarray, p: DCParams):
 
 def simulate_profile(index: pd.DatetimeIndex, outdoor_temp_c: np.ndarray,
                      params: DCParams, longitude: float = 0.0,
-                     relative_humidity_pct: Optional[np.ndarray] = None,
-                     it_kw: Optional[np.ndarray] = None,
-                     heat_demand_kw: Optional[np.ndarray] = None
+                     relative_humidity_pct: np.ndarray | None = None,
+                     it_kw: np.ndarray | None = None,
+                     heat_demand_kw: np.ndarray | None = None
                      ) -> tuple[pd.DataFrame, dict]:
     """
     Run the model on a given UTC time grid and temperature series.
@@ -369,17 +390,17 @@ def simulate_profile(index: pd.DatetimeIndex, outdoor_temp_c: np.ndarray,
     if relative_humidity_pct is not None:
         df.insert(df.columns.get_loc("outdoor_temp_c") + 1, "relative_humidity_pct",
                   np.asarray(relative_humidity_pct, dtype=float))
-    hp = heat_pump(rec_kw, p)
+    hp = heat_pump(rec_kw, p, t)
     if hp is not None:
         for k, v in hp.items():
             df[k] = v
         df["total_load_with_hp_kw"] = total_kw + hp["hp_electricity_kw"]
     if heat_demand_kw is not None:
         from .heat import apply_heat_demand
-        cop = float(df["hp_cop"].iloc[0]) if hp is not None and df["hp_cop"].notna().any() else None
+        cop = None if hp is None else np.where(np.isnan(hp["hp_cop"]), np.inf, hp["hp_cop"])
         df = apply_heat_demand(df, heat_demand_kw, dt_h, cop=cop, hp_capacity_kw=p.hp_capacity_kw)
     elif p.hp_capacity_kw is not None and hp is not None:
-        warnings.warn("hp_capacity_kw only applies when a heat demand is given")
+        warnings.warn("hp_capacity_kw only applies when a heat demand is given", stacklevel=2)
 
     info.update({"timestep_hours": dt_h, "params": p.to_dict()})
     return df, info
@@ -421,6 +442,9 @@ def annual_summary(df: pd.DataFrame, params: DCParams, dt_h: float) -> dict:
     if "delivered_heat_kw" in df:
         s["hp_electricity_mwh"] = mwh("hp_electricity_kw")
         s["delivered_heat_mwh"] = mwh("delivered_heat_kw")
-        s["hp_cop"] = float(np.nanmean(df["hp_cop"])) if df["hp_cop"].notna().any() else None
-        s["hp_supply_temp_c"] = p.hp_supply_temp_c
+        e = df["hp_electricity_kw"].sum()
+        # seasonal COP = heat delivered / electricity used (over lifted steps)
+        lifted = df["hp_cop"].notna()
+        s["hp_cop"] = float(df.loc[lifted, "delivered_heat_kw"].sum() / e) if e > 0 else None
+        s["hp_supply_temp_c"] = float(df["hp_supply_temp_c"].mean())
     return s

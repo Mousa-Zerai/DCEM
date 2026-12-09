@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
-from typing import Optional
 
 import numpy as np
 import pandas as pd
@@ -29,7 +28,7 @@ def _jsonable(obj):
 
 
 def save_result(result, output_dir=".", csv=True, excel=False, plots=False,
-                stem: Optional[str] = None) -> dict:
+                stem: str | None = None) -> dict:
     """Write the requested outputs; always writes a ``.json`` metadata file."""
     out = Path(output_dir).expanduser()
     out.mkdir(parents=True, exist_ok=True)
@@ -79,7 +78,7 @@ def save_excel(result, path: Path) -> Path:
     ]
     for k in ("it_capacity_kw", "pue", "pue_mode", "base_utilization", "dc_type",
               "idle_fraction", "recovery_fraction", "cooling_tech", "source_temp_c",
-              "hp_supply_temp_c"):
+              "hp_supply_temp_c", "hp_supply_curve"):
         rows.append((k, m["params"].get(k)))
     rows.append(("", ""))
     for k, v in result.summary.items():

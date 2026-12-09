@@ -1,12 +1,14 @@
 """Core physics tests (offline: synthetic weather)."""
 
+import warnings
+
 import numpy as np
 import pandas as pd
 import pytest
 
-from dcem import DCParams, simulate, simulate_profile, annual_summary
-from dcem.model import ar1_noise, DC_TYPES
-from dcem.weather import year_index, synthetic_year, resample_to_timestep
+from dcem import DCParams, simulate, simulate_profile
+from dcem.model import DC_TYPES, ar1_noise
+from dcem.weather import resample_to_timestep, synthetic_year, year_index
 
 
 def run(year=2023, dt=1.0, **kw):
@@ -25,13 +27,16 @@ def test_row_counts_full_year(year, dt, n):
     assert r.profile["datetime"].iloc[-1] == last
 
 
-def test_resample_keeps_hourly_values():
+def test_resample_takes_weather_at_step_midpoint():
     wx = synthetic_year(2023)
     hh = resample_to_timestep(wx, 2023, 0.5)
-    assert len(hh) == 17520
-    on_hour = hh.iloc[::2]["temperature_2m"].to_numpy()
-    np.testing.assert_allclose(on_hour, wx["temperature_2m"].to_numpy())
-    assert not hh.isna().any().any()
+    assert len(hh) == 17520 and not hh.isna().any().any()
+    hourly = wx["temperature_2m"].to_numpy()
+    # step [00:00, 00:30) -> value at 00:15; step [00:30, 01:00) -> value at 00:45
+    np.testing.assert_allclose(hh["temperature_2m"].iloc[0], 0.75 * hourly[0] + 0.25 * hourly[1])
+    np.testing.assert_allclose(hh["temperature_2m"].iloc[1], 0.25 * hourly[0] + 0.75 * hourly[1])
+    h1 = resample_to_timestep(wx, 2023, 1.0)
+    np.testing.assert_allclose(h1["temperature_2m"].iloc[0], 0.5 * (hourly[0] + hourly[1]))
 
 
 # ── energy balance and PUE ────────────────────────────────────────────────
@@ -62,6 +67,20 @@ def test_reference_mode_responds_to_climate():
     assert pue(ref) == pytest.approx(1.4, abs=1e-9)
     assert pue(cold) == pytest.approx(1.4, abs=1e-9)      # flat in free cooling
     assert pue(hot) > pue(ref)
+
+
+@pytest.mark.parametrize("mode", ["reference", "annual"])
+def test_cooling_never_switches_off_at_low_utilisation(mode):
+    idx = year_index(2023, 1)
+    t = np.linspace(-5, 25, len(idx))
+    for u in (0.1, 0.2, 0.3, 0.65):
+        with warnings.catch_warnings():
+            warnings.simplefilter("error")          # no fallback warning any more
+            df, info = simulate_profile(idx, t, DCParams(base_utilization=u, pue_mode=mode))
+        assert info["cooling_coefficient"] > 0.2
+        hot, cold = df["outdoor_temp_c"] > 20, df["outdoor_temp_c"] < 5
+        assert (df.loc[hot, "cooling_load_kw"] / df.loc[hot, "it_load_kw"]).mean() > \
+               (df.loc[cold, "cooling_load_kw"] / df.loc[cold, "it_load_kw"]).mean()
 
 
 def test_cooling_hinge():
@@ -183,6 +202,18 @@ def test_heat_pump_energy_balance():
     cop = r.summary["hp_cop"]
     assert 2.0 < cop < 6.0
     np.testing.assert_allclose(df["delivered_heat_kw"] / df["hp_electricity_kw"], cop)
+
+
+def test_heat_pump_supply_curve_varies_cop():
+    r = run(hp_supply_curve=(-5.0, 80.0, 15.0, 65.0))
+    df = r.profile
+    cold, mild = df["outdoor_temp_c"] < 0, df["outdoor_temp_c"] > 15
+    assert df.loc[cold, "hp_supply_temp_c"].min() > df.loc[mild, "hp_supply_temp_c"].max() - 1e-9
+    assert df.loc[mild, "hp_cop"].mean() > df.loc[cold, "hp_cop"].mean()
+    np.testing.assert_allclose(df["delivered_heat_kw"],
+                               df["recoverable_heat_kw"] + df["hp_electricity_kw"])
+    seasonal = df["delivered_heat_kw"].sum() / df["hp_electricity_kw"].sum()
+    assert r.summary["hp_cop"] == pytest.approx(seasonal)
 
 
 def test_no_heat_pump_when_source_hot_enough():

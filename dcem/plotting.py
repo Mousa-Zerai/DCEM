@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 from pathlib import Path
-from typing import Optional
 
 
 def _plt():
@@ -22,7 +21,7 @@ def _has_display() -> bool:
     return bool(os.environ.get("DISPLAY") or os.environ.get("WAYLAND_DISPLAY"))
 
 
-def plot_overview(result, save_path: Optional[Path] = None):
+def plot_overview(result, save_path: Path | None = None):
     """Four panels: year, a Monday-Sunday week in January and July, cooling vs temperature, heat."""
     import pandas as pd
     plt = _plt()

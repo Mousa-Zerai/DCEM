@@ -27,8 +27,6 @@ Heat balance per step (heat pump case; without a heat pump COP is infinite)
 
 from __future__ import annotations
 
-from typing import Optional
-
 import numpy as np
 import pandas as pd
 
@@ -63,9 +61,12 @@ def heat_demand_profile(index: pd.DatetimeIndex, outdoor_temp_c, annual_mwh: flo
     return sh + dw
 
 
-def apply_heat_demand(df: pd.DataFrame, demand_kw, dt_h: float, cop: Optional[float] = None,
-                      hp_capacity_kw: Optional[float] = None) -> pd.DataFrame:
-    """Add demand-limited heat columns to a DCEM profile (returns a copy)."""
+def apply_heat_demand(df: pd.DataFrame, demand_kw, dt_h: float, cop=None,
+                      hp_capacity_kw: float | None = None) -> pd.DataFrame:
+    """
+    Add demand-limited heat columns to a DCEM profile (returns a copy).
+    ``cop``: None (no heat pump), a number, or one value per step (+inf = direct use).
+    """
     out = df.copy()
     d = np.asarray(demand_kw, float)
     if len(d) != len(out):
@@ -73,25 +74,23 @@ def apply_heat_demand(df: pd.DataFrame, demand_kw, dt_h: float, cop: Optional[fl
     if np.isnan(d).any() or (d < 0).any():
         raise ValueError("heat demand must be non-negative and contain no NaN")
     q_rec = out["recoverable_heat_kw"].to_numpy()
-    if cop is None or not np.isfinite(cop):          # direct use, no heat pump
-        avail = q_rec.copy()
-        if hp_capacity_kw is not None:
-            avail = np.minimum(avail, hp_capacity_kw)
-        used = np.minimum(avail, d)
-        p_hp = np.zeros_like(used)
-        source = used
+    if cop is None:                                    # no heat pump: direct use
+        cop_arr = np.full(len(q_rec), np.inf)
     else:
-        avail = q_rec * cop / (cop - 1.0)
-        if hp_capacity_kw is not None:
-            avail = np.minimum(avail, hp_capacity_kw)
-        used = np.minimum(avail, d)
-        p_hp = used / cop
-        source = used - p_hp
+        cop_arr = np.broadcast_to(np.asarray(cop, float), q_rec.shape)
+    lifted = np.isfinite(cop_arr)
+    safe = np.where(lifted, cop_arr, 2.0)
+    avail = np.where(lifted, q_rec * safe / (safe - 1.0), q_rec)
+    if hp_capacity_kw is not None:
+        avail = np.minimum(avail, hp_capacity_kw)
+    used = np.minimum(avail, d)
+    p_hp = np.where(lifted, used / safe, 0.0)
+    source = used - p_hp
     out["heat_demand_kw"] = d
     out["used_heat_kw"] = used
     out["unmet_demand_kw"] = d - used
     out["surplus_heat_kw"] = q_rec - source
-    if cop is not None and np.isfinite(cop):
+    if cop is not None:
         out["hp_electricity_kw"] = p_hp
         out["delivered_heat_kw"] = used
         out["total_load_with_hp_kw"] = out["total_load_kw"] + p_hp
