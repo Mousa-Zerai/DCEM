@@ -142,6 +142,7 @@ class DCParams:
     source_temp_c: Optional[float] = None      # None = from cooling_tech
     hp_supply_temp_c: Optional[float] = None   # set (e.g. 70) to add a heat pump
     hp_carnot_efficiency: float = 0.5
+    hp_capacity_kw: Optional[float] = None     # heat-pump (or heat-exchanger) output limit
 
     seed: int = 42
 
@@ -317,10 +318,16 @@ def heat_pump(rec_kw: np.ndarray, p: DCParams):
 
 def simulate_profile(index: pd.DatetimeIndex, outdoor_temp_c: np.ndarray,
                      params: DCParams, longitude: float = 0.0,
-                     relative_humidity_pct: Optional[np.ndarray] = None
+                     relative_humidity_pct: Optional[np.ndarray] = None,
+                     it_kw: Optional[np.ndarray] = None,
+                     heat_demand_kw: Optional[np.ndarray] = None
                      ) -> tuple[pd.DataFrame, dict]:
     """
     Run the model on a given UTC time grid and temperature series.
+
+    it_kw           measured or externally modelled IT power (kW per step); replaces
+                    the synthetic IT profile ("bring your own IT load")
+    heat_demand_kw  district-heating demand (kW per step); limits used heat
 
     Returns (DataFrame, info). Use :func:`dcem.simulate` for the full workflow
     with weather download.
@@ -333,8 +340,14 @@ def simulate_profile(index: pd.DatetimeIndex, outdoor_temp_c: np.ndarray,
         raise ValueError("outdoor temperature contains NaN")
     dt_h = (index[1] - index[0]) / pd.Timedelta(hours=1) if len(index) > 1 else 1.0
 
-    u = utilisation_profile(index, p, longitude, dt_h)
-    it_kw = it_power(u, p)
+    if it_kw is None:
+        u = utilisation_profile(index, p, longitude, dt_h)
+        it_kw = it_power(u, p)
+    else:
+        it_kw = np.asarray(it_kw, dtype=float)
+        if len(it_kw) != len(index) or np.isnan(it_kw).any() or (it_kw <= 0).any():
+            raise ValueError("it_kw must be positive, one value per step, no NaN")
+        u = it_kw / p.it_capacity_kw
     cool_kw, infra_kw, info = cooling_and_infra(it_kw, t, p)
     total_kw = it_kw + cool_kw + infra_kw
     waste_kw = p.it_heat_fraction * it_kw + p.cooling_heat_fraction * cool_kw
@@ -361,6 +374,12 @@ def simulate_profile(index: pd.DatetimeIndex, outdoor_temp_c: np.ndarray,
         for k, v in hp.items():
             df[k] = v
         df["total_load_with_hp_kw"] = total_kw + hp["hp_electricity_kw"]
+    if heat_demand_kw is not None:
+        from .heat import apply_heat_demand
+        cop = float(df["hp_cop"].iloc[0]) if hp is not None and df["hp_cop"].notna().any() else None
+        df = apply_heat_demand(df, heat_demand_kw, dt_h, cop=cop, hp_capacity_kw=p.hp_capacity_kw)
+    elif p.hp_capacity_kw is not None and hp is not None:
+        warnings.warn("hp_capacity_kw only applies when a heat demand is given")
 
     info.update({"timestep_hours": dt_h, "params": p.to_dict()})
     return df, info
@@ -396,6 +415,9 @@ def annual_summary(df: pd.DataFrame, params: DCParams, dt_h: float) -> dict:
         "peak_recoverable_kw": float(df["recoverable_heat_kw"].max()),
         "heat_source_temp_c": p.source_temp_c,
     }
+    if "used_heat_kw" in df:
+        from .heat import heat_use_summary
+        s.update(heat_use_summary(df, dt_h))
     if "delivered_heat_kw" in df:
         s["hp_electricity_mwh"] = mwh("hp_electricity_kw")
         s["delivered_heat_mwh"] = mwh("delivered_heat_kw")

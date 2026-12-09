@@ -22,7 +22,10 @@ Developed as part of Virtual Heat Plant research at the University of Edinburgh.
   data (UKPN, 82 data centres) for colocation and enterprise sites,
   cooling with a free-cooling threshold, fixed infrastructure, instantaneous and annual PUE.
 - **Heat**: waste heat, recoverable heat and its temperature, optional heat-pump upgrade to
-  district-heating temperature with its electricity use.
+  district-heating temperature with its electricity use, and a **district-heating demand limit**
+  (your demand series, or a built-in degree-hour generator) so only heat the network can take
+  is counted as used.
+- **Your own data**: pass a measured IT power series (`it_kw=`) instead of the synthetic profile.
 - **Outputs**: CSV, Excel, JSON metadata, figures; summary tables across many locations.
 
 ## Built-in locations
@@ -78,6 +81,11 @@ r.profile.head()                       # time series (pandas DataFrame)
 r.save("results", csv=True, excel=True, plots=True)
 
 table = summary_table(simulate_group("ESES", 2024, 0.5))
+
+# district-heating demand limit: 10 MW IT site, 40 GWh/yr network, heat pump to 70 °C
+r = simulate("East Lothian", 2024, 1.0, it_capacity_kw=10_000, hp_supply_temp_c=70,
+             heat_demand_mwh=40_000)
+r.summary["recovered_heat_used_fraction"], r.summary["used_heat_mwh"]
 ```
 
 **Edit-and-run script**: open `run_dcem.py`, edit the CONFIG block, run
@@ -123,6 +131,7 @@ All parameters are in `dcem.DCParams`; workload presets in `dcem.DC_TYPES`.
 | `waste_heat_kw`, `recoverable_heat_kw` | kW | heat |
 | `actual_pue` | – | instantaneous PUE |
 | `hp_cop`, `hp_electricity_kw`, `delivered_heat_kw`, `total_load_with_hp_kw` | –, kW | only with a heat pump |
+| `heat_demand_kw`, `used_heat_kw`, `unmet_demand_kw`, `surplus_heat_kw` | kW | only with a heat demand |
 
 Multiply kW by the step length (h) for kWh.
 
@@ -136,7 +145,9 @@ See [`validation/`](validation/README.md).
   on 2024, tested on 2025: whole-site daily profile within 0.34 % RMSE (co-located) and
   0.71 % (enterprise); day-of-week r = 0.90–0.96; seasonal r = 0.86–0.93; short-term
   variability within 8–21 %.
-- **Cooling and heat**: NREL ESIF data centre (in progress).
+- **Heat use**: against published schemes. Espoo: 82 % of recovered heat used (published
+  ~75 %); Stockholm: all heat used in 7 months (published: 8 coldest months).
+- **Cooling and IT/cooling split**: NREL ESIF data centre (script ready; awaiting data).
 
 ## Tests
 

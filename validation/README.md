@@ -7,8 +7,8 @@ Run from the repository root with the package installed (`pip install -e .`).
 |---|---|---|---|---|
 | 1 | ERA5 temperature (the weather input) | Met Office historic station data, 8 Scottish stations, 2015–2024 (public) | `validate_weather_metoffice.py` | **Done** |
 | 2 | Electricity demand: daily and weekly shape, seasonality, temperature response, variability. Calibrate 2024, test 2025 | UKPN Data Centre Demand Profiles (96 sites: 18 enterprise, 78 co-located; half-hourly, Jan 2023 – Oct 2026; CC BY 4.0, free login) | `validate_demand_ukpn.py` | **Done** |
-| 3 | Cooling vs outdoor temperature, PUE, heat reuse | NREL/NLR ESIF data-centre PUE time series (public) | `validate_heat_esif.py` | Data needed |
-| 4 | Heat-pump stage and recovered-heat magnitude | Published schemes (Meta Odense, Fortum/Microsoft Espoo, Stockholm Data Parks) | in paper table | Started |
+| 3 | Cooling vs dry/wet-bulb temperature, IT/cooling split, driven PUE prediction, heat reuse | NREL/NLR ESIF data-centre PUE time series (public, DOI 10.7799/3015212) | `validate_esif.py` | Script ready and tested on stand-in data; **data needed** |
+| 4 | Demand-limited heat use, heat-pump stage | Published schemes: Espoo (Microsoft/Fortum), Odense (Meta/Fjernvarme Fyn), Stockholm (Stockholm Exergi, H&M) | `benchmark_heat_schemes.py` | **Done** |
 
 ## 1. ERA5 vs Met Office stations (done)
 
@@ -85,8 +85,41 @@ Full tables: `results/ukpn_scores.csv`, `results/ukpn_metrics_comparison.csv`; f
   and spikes, the calibration recovers the cooling slope, Fourier coefficients, day-of-week
   profile and noise parameters (`tests/test_validation_ukpn.py`).
 
-## 3. ESIF (needs data)
+## 3. ESIF: cooling, IT/cooling split, heat reuse (data needed)
 
-Place the ESIF parquet/CSV in `data/raw/esif/`. Tests the temperature sensitivity of cooling
-power, the PUE range, and heat reuse vs IT power. ESIF is warm-water liquid cooled
-(PUE ≈ 1.03–1.06), so it tests the low-PUE, liquid-cooled end of the model.
+**Data**: Clark, S. and Strelka, J. (2025). *NLR HPC Facility Power Usage Effectiveness (PUE)
+Data*. NLR Data Catalog, Golden, CO. DOI 10.7799/3015212 (https://doi.org/10.7799/3015212).
+Download the README, the power-metrics Parquet (~105 MB) and the weather-station Parquet
+(~56 MB) into `data/raw/esif/`. (On 9 Dec 2026 the catalogue was offline for maintenance and the
+old data.nrel.gov file links no longer resolved.) Check the README for the time zone of `ts`.
+
+**Run**: `python validation/validate_esif.py --tz America/Denver` (use the README's time zone).
+
+Tests: (1) cooling overhead / IT vs dry-bulb and wet-bulb temperature, hinge fit of threshold and
+slopes, compared with DCEM's free-cooling hinge; (2) split of non-IT power into cooling, pumps,
+HVAC, plug & light, and whether "infrastructure" is constant; (3) DCEM driven by measured IT power
+and temperature, fitted on one year and tested on the next (hourly overhead R², PUE RMSE, bias);
+(4) reused heat = (PUE − ERE) × IT, by month, against DCEM's recoverable heat.
+Temperature in °F is detected and converted. ESIF is warm-water liquid cooled (PUE ≈ 1.03–1.06).
+
+**Method check** (`tests/test_validation_esif.py`): on stand-in files with a known wet-bulb hinge
+(8 °C), °F temperatures, local timestamps and a seasonal reuse pattern, the script recovers the
+threshold (8.0 °C), chooses wet-bulb over dry-bulb, recovers the reuse pattern, and the driven
+prediction reaches R² 0.98 out of sample.
+
+## 4. Heat use against published schemes (done)
+
+`python validation/benchmark_heat_schemes.py`. DCEM limits used heat to the network's demand in
+each step (`heat_demand=` series or `heat_demand_mwh=` with the built-in degree-hour generator).
+
+| Scheme | Published | DCEM | Note |
+|---|---|---|---|
+| Espoo / Kirkkonummi (Microsoft, Fortum): share of DC waste heat used per year | ~75 % | **82 %** (75–92 % over 2022–24 weather, base 15.5/17 °C, DHW 15/25 %) | DC sized so its heat covers 40 % of the area's ~2 TWh/yr; the used share is a prediction. DCEM ignores competing summer heat sources (e.g. wastewater heat pumps), so a slight over-estimate is expected |
+| Stockholm (Stockholm Exergi): months in which all DC heat is bought | 8 coldest months | **7 months** | Small DC vs space-heating demand; summer base load assumed met by other plants |
+| Odense (Meta, Fjernvarme Fyn): heat-pump source 27→15 °C, supply 70–75 °C | COP not published | COP 3.8 | Consistency only |
+| Stockholm (H&M): cooling water to heat pumps | ~20 °C | 30 °C ("air" default) | Default optimistic for older air-cooled sites: set `source_temp_c` |
+
+Sources: Fortum / Eurelectric (Espoo 40 %, ~75 % used annually, low summer demand); pv magazine
+2026 (2 TWh/yr, 180 MW heat pumps, 800 MWh storage); Alfa Laval (Odense heat-pump data sheet);
+Axios 2022 (Stockholm Exergi buys all available DC heat in the eight coldest months); Stockholm
+Exergi (H&M cooling water ~20 °C).

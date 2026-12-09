@@ -20,6 +20,14 @@ into the installable `dcem` package.
 - Unit tests and CI on macOS, Windows and Linux.
 - Validation folder; ERA5 checked against 8 Met Office stations in Scotland.
 
+### Heat use and own data
+- District-heating demand limit (`heat_demand=` series or `heat_demand_mwh=` generator):
+  used, unmet and surplus heat; the heat pump runs only for used heat; optional
+  `hp_capacity_kw`. Benchmarked: Espoo 82 % of recovered heat used vs ~75 % published.
+- `it_kw=`: run with a measured IT power series.
+- ESIF validation script (cooling vs dry/wet-bulb, split, driven prediction, heat reuse),
+  tested on stand-in data.
+
 ### Calibrated against UKPN (96 sites), tested out of sample
 - Two-harmonic daily shape and Monday–Sunday profile; AR(1) + white noise; free-cooling
   threshold in the cooling response (flat below 12 °C, +3 %/°C of cooling power above).

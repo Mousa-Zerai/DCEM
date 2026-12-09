@@ -6,6 +6,7 @@ from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from typing import Optional, Union
 
+import numpy as np
 import pandas as pd
 
 from . import __version__
@@ -38,7 +39,10 @@ def simulate(location: Union[str, Location, None] = None, year: int = 2024,
              lat: Optional[float] = None, lon: Optional[float] = None,
              weather_source: str = "era5", weather_model: str = "era5",
              future_method: str = "analogue", warming_c: float = 0.0,
-             weather: Optional[WeatherData] = None, **param_overrides) -> Result:
+             weather: Optional[WeatherData] = None,
+             it_kw=None, heat_demand=None, heat_demand_mwh: Optional[float] = None,
+             heat_base_temp_c: float = 15.5, dhw_share: float = 0.15,
+             **param_overrides) -> Result:
     """
     Simulate one data centre for one calendar year.
 
@@ -49,6 +53,11 @@ def simulate(location: Union[str, Location, None] = None, year: int = 2024,
     year            calendar year; past = ERA5, current = hybrid, future = analogue
     timestep_hours  1 (hourly) or 0.5 (half-hourly); 0.25 also works
     params          DCParams; keyword overrides (e.g. ``pue=1.3``) are applied on top
+    it_kw           your own IT power series (kW per step) instead of the synthetic one
+    heat_demand     district-heating demand, kW per step (array or Series on the grid)
+    heat_demand_mwh or: annual demand for the built-in degree-hour generator
+                    (``heat_base_temp_c``, ``dhw_share``); used heat is then
+                    limited to demand in every step (see dcem.heat)
 
     Example
     -------
@@ -70,8 +79,22 @@ def simulate(location: Union[str, Location, None] = None, year: int = 2024,
     wx = weather.at_timestep(timestep_hours)
     idx = year_index(year, timestep_hours)
     rh = wx["relative_humidity_2m"].to_numpy() if "relative_humidity_2m" in wx else None
-    df, info = simulate_profile(idx, wx["temperature_2m"].to_numpy(), params,
-                                longitude=loc.longitude, relative_humidity_pct=rh)
+    temp = wx["temperature_2m"].to_numpy()
+    demand, demand_src = None, None
+    if heat_demand is not None:
+        demand = heat_demand.reindex(idx).to_numpy() if isinstance(heat_demand, pd.Series) \
+            else np.asarray(heat_demand, float)
+        demand_src = "user series"
+    elif heat_demand_mwh is not None:
+        from .heat import heat_demand_profile
+        demand = heat_demand_profile(idx, temp, heat_demand_mwh, heat_base_temp_c, dhw_share,
+                                     longitude=loc.longitude)
+        demand_src = (f"degree-hour generator: {heat_demand_mwh:g} MWh/yr, base "
+                      f"{heat_base_temp_c} °C, DHW share {dhw_share}")
+    if isinstance(it_kw, pd.Series):
+        it_kw = it_kw.reindex(idx).to_numpy()
+    df, info = simulate_profile(idx, temp, params, longitude=loc.longitude,
+                                relative_humidity_pct=rh, it_kw=it_kw, heat_demand_kw=demand)
     summary = annual_summary(df, params, timestep_hours)
     meta = {
         "dcem_version": __version__,
@@ -85,6 +108,8 @@ def simulate(location: Union[str, Location, None] = None, year: int = 2024,
                     **weather.details},
         "params": info["params"],
         "cooling_coefficient": info["cooling_coefficient"],
+        "it_load_source": "user series" if it_kw is not None else "synthetic (dc_type preset)",
+        "heat_demand_source": demand_src,
     }
     return Result(df, summary, meta, loc, weather)
 
