@@ -26,7 +26,8 @@ classifiers = [
 
 [project.optional-dependencies]
 excel = ["openpyxl>=3.0"]
-dev = ["pytest>=7", "openpyxl>=3.0"]
+dev = ["pytest>=7", "openpyxl>=3.0", "pyarrow>=12"]
+validation = ["pyarrow>=12"]
 
 [project.scripts]
 dcem = "dcem.cli:main"

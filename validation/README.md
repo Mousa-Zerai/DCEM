@@ -6,7 +6,7 @@ Run from the repository root with the package installed (`pip install -e .`).
 | # | What is tested | Data | Script | Status |
 |---|---|---|---|---|
 | 1 | ERA5 temperature (the weather input) | Met Office historic station data, 8 Scottish stations, 2015–2024 (public) | `validate_weather_metoffice.py` | **Done** |
-| 2 | Electricity demand shape: daily, weekly, variability | UKPN Data Centre Demand Profiles (96 sites, half-hourly, CC BY 4.0; free login) | `validate_demand_ukpn.py` | Data needed |
+| 2 | Electricity demand shape: daily, weekly, variability; calibration of enterprise and colocation presets | UKPN Data Centre Demand Profiles (96 sites: 18 enterprise, 78 co-located; half-hourly, Jan 2023 – Oct 2026; CC BY 4.0, free login) | `validate_demand_ukpn.py` | Script ready; method verified on synthetic sites |
 | 3 | Cooling vs outdoor temperature, PUE, heat reuse | NREL/NLR ESIF data-centre PUE time series (public) | `validate_heat_esif.py` | Data needed |
 | 4 | Heat-pump stage and recovered-heat magnitude | Published schemes (Meta Odense, Fortum/Microsoft Espoo, Stockholm Data Parks) | in paper table | Started |
 
@@ -25,14 +25,33 @@ strongest at coastal stations (Tiree, Leuchars, Lerwick). For DCEM's linear cool
 (2 %/°C) the mean bias implies ≈ +0.9 % cooling energy (≈ +0.2 % total facility energy);
 peak cooling is slightly under-estimated on warm afternoons.
 
-## 2. UKPN demand (needs data)
+## 2. UKPN demand
 
-Place the UKPN download (CSV or ZIP) in `data/raw/ukpn/` and run the script.
-Metrics: daily-shape correlation and peak hour, weekday/weekend ratio, step-change and
-detrended standard deviation per site; calibration of `daily_amplitude`, `weekend_drop`,
-`noise_sd`, `noise_tau_h`. UKPN reports whole-site import as a fraction of the site's
-maximum import capacity, so it validates **shape and variability, not the absolute level
-and not the IT/cooling split**.
+**Download** (free login): https://ukpowernetworks.opendatasoft.com/explore/dataset/ukpn-data-centre-demand-profiles/export/
+→ *Parquet, whole dataset* (~49 MB, 6.17 M rows). Save as `data/raw/ukpn/ukpn-data-centre-demand-profiles.parquet`.
+Record the download date: the dataset is updated quarterly.
+
+**Run**: `python validation/validate_demand_ukpn.py --year 2024`
+
+`hh_utilisation_ratio` = observed apparent import (kVA) / maximum import capacity, summed over
+a site's meters: a **whole-site** quantity, so it is compared with DCEM `total_load_kw`. It
+validates **shape and variability**, not the absolute level (which reflects spare import
+capacity) and not the IT/cooling split.
+
+Cleaning (per site, analysis year): zero readings removed (offline / not energised); spikes
+above Q3 + 5·IQR removed; sites with < 300 valid days dropped. Each site is normalised by its
+own annual mean.
+
+Metrics, identical for data and model: weekday daily profile (UTC) with peak hour (parabolic
+refinement) and relative amplitude; weekend/weekday ratio; monthly profile and winter/summer
+ratio; residual after removing the mean week and a 7-day rolling mean: sd, half-hour step sd,
+correlation time (ACF = 1/e). The enterprise and colocation presets are then calibrated so
+DCEM matches the UKPN median site of that type.
+
+**Method check**: on synthetic sites generated with known parameters (plus planted zeros and
+spikes), the procedure recovers them: amplitude 0.040 → 0.041, peak 13:00 → 13:00, weekend
+drop 0.030 → 0.030, noise sd 0.020 → 0.020, correlation time 8 h → 8.2 h (enterprise);
+30 h → 27 h (colocation). This is an automated test (`tests/test_validation_ukpn.py`).
 
 ## 3. ESIF (needs data)
 
