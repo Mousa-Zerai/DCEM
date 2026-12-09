@@ -76,10 +76,19 @@ def _requests():
     return requests
 
 
-def _get_json(url: str, params: dict, retries: int = 4, timeout: int = 60) -> dict:
+_BACKOFF_S = (5, 20, 60, 120)     # waits between retries (free API rate limits)
+_MIN_INTERVAL_S = 1.0             # pause between requests
+_last_call = [0.0]
+
+
+def _get_json(url: str, params: dict, retries: int = 5, timeout: int = 90) -> dict:
     requests = _requests()
     last = None
     for attempt in range(1, retries + 1):
+        wait = _MIN_INTERVAL_S - (time.monotonic() - _last_call[0])
+        if wait > 0:
+            time.sleep(wait)
+        _last_call[0] = time.monotonic()
         try:
             r = requests.get(url, params=params, timeout=timeout)
             if r.status_code == 429:            # rate limited: back off
@@ -92,7 +101,7 @@ def _get_json(url: str, params: dict, retries: int = 4, timeout: int = 60) -> di
         except Exception as exc:                # noqa: BLE001 - retried below
             last = exc
             if attempt < retries:
-                time.sleep(2 ** attempt)
+                time.sleep(_BACKOFF_S[min(attempt - 1, len(_BACKOFF_S) - 1)])
     raise RuntimeError(f"Request to {url} failed after {retries} attempts: {last}")
 
 

@@ -1,0 +1,44 @@
+# Changelog
+
+## 0.1.0 (in development)
+
+Restructured from the single script `DC_energy_modelling_v2.py` (now in `legacy/`)
+into the installable `dcem` package.
+
+### New
+- `dcem` package with Python API (`simulate`, `simulate_group`), command line (`dcem`),
+  and `run_dcem.py` for CONFIG-style use.
+- Built-in Scottish locations: ESES City Region (City of Edinburgh, East Lothian, Fife,
+  Midlothian, Scottish Borders, West Lothian) plus the Cockenzie case-study site; six main
+  cities; six climate-zone points. Any other place is geocoded; coordinates accepted.
+- Workload presets (`dc_type`): enterprise, colocation, cloud, ai_training, hpc.
+- Optional server idle power (`idle_fraction`).
+- Optional heat-pump stage (`hp_supply_temp_c`): COP from source and supply temperature,
+  heat-pump electricity and delivered heat.
+- Heat source temperature by cooling technology (air / liquid / immersion).
+- JSON metadata file with every output (version, parameters, weather source).
+- Unit tests and CI on macOS, Windows and Linux.
+- Validation folder; ERA5 checked against 8 Met Office stations in Scotland.
+
+### Changed
+- **PUE**: three modes. `reference` (default): input PUE applies at 15 °C and mean load,
+  climate moves the annual PUE. `annual`: annual energy-weighted PUE equals the input.
+  `legacy`: original equations. Previously the output PUE did not match the input.
+- **Seasonal IT term removed** (default). UKPN data are whole-site meter readings, so their
+  winter/summer difference is not evidence of seasonal IT demand; the cooling physics
+  already makes total load seasonal.
+- **Weekly cycle** uses the real day of the week. The old 168-h sine placed the lowest
+  load on Friday morning in 2024.
+- **Daily cycle** set by `peak_hour` (default 14:00 local solar time) instead of a phase
+  constant whose comments disagreed with the code.
+- **Noise**: AR(1) process (standard deviation + correlation time) instead of white noise.
+- **Weather in UTC** (was local time with daylight-saving shifts), ERA5 model fixed for
+  citation, cached on disk.
+- **Time grid**: full calendar year, correct for leap years; half-hourly runs no longer drop
+  the last step (17,567 → 17,568 rows in 2024).
+- **Future years**: analogue year (a real ERA5 year re-dated) instead of independent
+  Gaussian noise per hour, which gave unrealistic hour-to-hour jumps; optional warming offset.
+- Separate random generators for load and weather.
+
+### Removed
+- Unused `cooling_fraction`; hard-coded output paths.
