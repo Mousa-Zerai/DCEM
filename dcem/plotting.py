@@ -48,7 +48,7 @@ def plot_overview(result, save_path: Optional[Path] = None):
     a = ax[1]
     for month, style in ((1, "-"), (7, "--")):
         sub = df[df["datetime"].dt.month == month]
-        mondays = sub[(sub["datetime"].dt.dayofweek == 0) & (sub["datetime"].dt.hour == 0)
+        mondays = sub[(sub["datetime"].dt.day_of_week == 0) & (sub["datetime"].dt.hour == 0)
                       & (sub["datetime"].dt.minute == 0)]
         if mondays.empty:
             continue

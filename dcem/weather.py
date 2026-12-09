@@ -216,7 +216,7 @@ def climatology(loc: Location, ref_years: range, variables=DEFAULT_VARIABLES,
         frames.append(df)
     allyrs = pd.concat(frames)
     # Use a leap-year day-of-year so that 1 March is always day 61.
-    doy = allyrs.index.map(lambda t: pd.Timestamp(2000, t.month, t.day).dayofyear)
+    doy = allyrs.index.map(lambda t: pd.Timestamp(2000, t.month, t.day).day_of_year)
     grouped = allyrs.groupby([doy, allyrs.index.hour]).mean()
     grouped.index.names = ["doy", "hour"]
     grid = pd.MultiIndex.from_product([range(1, 367), range(24)], names=["doy", "hour"])
@@ -239,7 +239,7 @@ def climatology(loc: Location, ref_years: range, variables=DEFAULT_VARIABLES,
 
 def _clim_to_year(clim: pd.DataFrame, year: int) -> pd.DataFrame:
     idx = year_index(year, 1.0)
-    doy = [pd.Timestamp(2000, t.month, t.day).dayofyear for t in idx]
+    doy = [pd.Timestamp(2000, t.month, t.day).day_of_year for t in idx]
     values = clim.loc[list(zip(doy, idx.hour))].to_numpy()
     df = pd.DataFrame(values, index=idx, columns=clim.columns)
     df.index.name = "time"
@@ -273,7 +273,7 @@ def synthetic_year(year: int, mean_c: float = 9.0, annual_amp_c: float = 6.0,
     """
     idx = year_index(year, 1.0)
     t_days = (idx - pd.Timestamp(f"{year}-01-15", tz="UTC")) / pd.Timedelta(days=1)
-    n_days = 366 if pd.Timestamp(year, 12, 31).dayofyear == 366 else 365
+    n_days = 366 if pd.Timestamp(year, 12, 31).day_of_year == 366 else 365
     annual = -annual_amp_c * np.cos(2 * np.pi * np.asarray(t_days) / n_days)
     daily = daily_amp_c * np.cos(2 * np.pi * (idx.hour.to_numpy() - 15) / 24)
     rng = np.random.default_rng(seed)

@@ -184,13 +184,13 @@ def utilisation_profile(index: pd.DatetimeIndex, p: DCParams, longitude: float =
     local = index + pd.to_timedelta(longitude / 15.0, unit="h")
     # use the middle of each step for the daily cycle
     hour = (np.asarray(local.hour) + np.asarray(local.minute) / 60.0 + dt_h / 2.0) % 24.0
-    weekend = np.asarray(local.dayofweek) >= 5
+    weekend = np.asarray(local.day_of_week) >= 5
 
     u = np.full(len(index), p.base_utilization, dtype=float)
     u = u * np.where(weekend, 1.0 - p.weekend_drop, 1.0)
     u = u + p.daily_amplitude * np.cos(2 * np.pi * (hour - p.peak_hour) / 24.0)
     if p.seasonal_amplitude:
-        doy = np.asarray(local.dayofyear)
+        doy = np.asarray(local.day_of_year)
         u = u + p.seasonal_amplitude * np.cos(2 * np.pi * (doy - p.seasonal_peak_doy) / 365.25)
     u = u + ar1_noise(len(index), p.noise_sd, p.noise_tau_h, dt_h, rng)
     return np.clip(u, p.u_min, p.u_max)

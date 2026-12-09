@@ -100,7 +100,7 @@ def test_weekend_is_lower_on_saturday_and_sunday():
     p = DCParams(noise_sd=0.0, daily_amplitude=0.0, weekend_drop=0.05)
     idx = year_index(2024, 1)
     df, _ = simulate_profile(idx, np.full(len(idx), 15.0), p)
-    dow = df.groupby(df["datetime"].dt.dayofweek)["utilisation"].mean()
+    dow = df.groupby(df["datetime"].dt.day_of_week)["utilisation"].mean()
     assert dow[5] == pytest.approx(0.65 * 0.95)
     assert dow[6] == pytest.approx(0.65 * 0.95)
     assert all(dow[d] == pytest.approx(0.65) for d in range(5))
