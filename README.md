@@ -1,70 +1,166 @@
-# DCEM - Data Centre Energy Model
+# DCEM: Data Centre Energy Model
 
-An open-source physics-based tool for simulating data centre power consumption and waste heat generation, developed as part of Virtual Heat Plant research at the University of Edinburgh.
+An open-source, physics-based Python tool that generates hourly or half-hourly profiles of
+data centre **electricity demand, cooling, PUE, waste heat and recoverable heat**, driven by
+real **ERA5 weather** for any location. It needs no operational data, so researchers can
+add a realistic data centre, existing or planned, to energy-system, grid, district-heating
+and Virtual Heat Plant (VHP) models.
 
-## What It Does
+Developed as part of Virtual Heat Plant research at the University of Edinburgh.
 
-Generates realistic hourly or half-hourly data centre load profiles and recoverable waste heat profiles (based on real weather data) that can be directly plugged into energy system models, grid simulators, and local area energy planning frameworks without requiring access to proprietary operational data.
+![Example: East Lothian, 2024](docs/example_east_lothian_2024.png)
 
-The tool is built around the idea that data centres are not just large electricity consumers but also potential heat sources that can play an active role in local energy systems. Waste heat from data centres can offset gas boiler operation in district heating networks, and when combined with signals from renewable energy availability, electricity prices, and carbon emissions, the load profiles can inform smarter switching strategies across heating and power networks.
-This makes it useful for a range of research areas, including demand-side flexibility, multi-vector energy network modelling, sector coupling between power and heat, and local authority energy planning, where data centre growth needs to be factored into long-term infrastructure decisions. The domestic heating sector is also in scope, where flexibility from heat pumps and thermal storage can be coordinated alongside data centre waste heat to reduce peak grid demand and carbon emissions.
+## What it does
 
-The goal is to give researchers a realistic, configurable data centre load that slots into their own models rather than having to build one from scratch.
+- **Any location**: built-in Scottish locations (below), any place name worldwide
+  (geocoded), or exact site coordinates.
+- **Real weather**: ERA5 reanalysis via Open-Meteo (no API key), in UTC, cached locally.
+  Past years use observed weather; the current year is completed with climatology; future
+  years use a re-dated real year with an optional warming offset.
+- **Hourly or half-hourly** (GB settlement periods), full calendar years incl. leap years.
+- **Electricity**: IT load with daily, weekly and stochastic variation calibrated to UK metered
+  data (UKPN, 82 data centres) for colocation and enterprise sites,
+  cooling with a free-cooling threshold, fixed infrastructure, instantaneous and annual PUE.
+- **Heat**: waste heat, recoverable heat and its temperature, optional heat-pump upgrade to
+  district-heating temperature with its electricity use, and a **district-heating demand limit**
+  (your demand series, or a built-in degree-hour generator) so only heat the network can take
+  is counted as used.
+- **Your own data**: pass a measured IT power series (`it_kw=`) instead of the synthetic profile.
+- **Outputs**: CSV, Excel, JSON metadata, figures; summary tables across many locations.
 
-## Example Output
+## Built-in locations
 
-![Edinburgh 2024 — Annual Data Centre Energy Profile](dc_profiles_edinburgh_2024_1h.png)
+| Group | Locations |
+|---|---|
+| `ESES`: Edinburgh and South East Scotland City Region | City of Edinburgh, East Lothian (Haddington), Fife (Glenrothes), Midlothian (Dalkeith), Scottish Borders (Galashiels), West Lothian (Livingston) |
+| `ESES_SITES` | Cockenzie (East Lothian) |
+| `SCOTLAND_CITIES` | Edinburgh, Glasgow, Aberdeen, Dundee, Inverness, Stirling |
+| `SCOTLAND_CLIMATE` | Edinburgh (east central belt), Glasgow (west central belt), Aberdeen (north east), Dumfries (south west), Aviemore (inland Highlands), Stornoway (Western Isles) |
 
-## Features
-
-- Physics-based IT load modelling (daily/weekly patterns)
-- Real weather data via Open-Meteo / ERA5 reanalysis (no API key needed)
-- Temperature-dependent cooling calculations
-- Dynamic PUE (Power Usage Effectiveness) analysis
-- Waste heat quantification for district heating
-- Outputs to CSV, Excel, and PNG plots
+Run `dcem locations` to list them with coordinates.
 
 ## Installation
 
+Python 3.10 or newer, on macOS, Windows or Linux.
+
 ```bash
-pip install -r requirements.txt
+git clone https://github.com/Mousa-Zerai/DCEM.git
+cd DCEM
+pip install -e .            # or: pip install -e ".[dev]" for tests and Excel output
 ```
 
-## Quick Start
+With conda:
 
-Edit the CONFIG block at the top of `DC_energy_modelling_v2.py`:
+```bash
+conda create -n dcem-env python=3.12 -y
+conda activate dcem-env
+pip install -e ".[dev]"
+```
+
+## Quick start
+
+**Command line**
+
+```bash
+dcem run "East Lothian" --year 2024 --timestep 0.5 --it-capacity 500 --pue 1.4 --plots --excel
+dcem run "Edinburgh" --dc-type enterprise --year 2024
+dcem run --lat 55.969 --lon -2.965 --name "Cockenzie" --year 2024 --hp-supply-temp 70
+dcem run "Stockholm" --year 2023
+dcem group ESES --year 2024 --timestep 0.5 --out results/eses
+```
+
+**Python**
 
 ```python
-CONFIG = {
-    "city":             "Edinburgh",
-    "year":             2024,
-    "timestep_hours":   1,        # 1 = hourly, 0.5 = half-hourly
-    "it_capacity_kw":   500,
-    "pue":              1.4,
-    "base_utilization": 0.65,
-    "output_csv":       True,
-    "output_excel":     True,
-    "output_plots":     True,
-    "output_dir":       ".",
-}
+from dcem import simulate, simulate_group, summary_table
+
+r = simulate("East Lothian", year=2024, timestep_hours=0.5,
+             it_capacity_kw=10_000, pue=1.3, hp_supply_temp_c=70)
+r.summary["annual_pue"], r.summary["recoverable_heat_mwh"]
+r.profile.head()                       # time series (pandas DataFrame)
+r.save("results", csv=True, excel=True, plots=True)
+
+table = summary_table(simulate_group("ESES", 2024, 0.5))
+
+# district-heating demand limit: 10 MW IT site, 40 GWh/yr network, heat pump to 70 °C
+r = simulate("East Lothian", 2024, 1.0, it_capacity_kw=10_000, hp_supply_temp_c=70,
+             heat_demand_mwh=40_000)
+r.summary["recovered_heat_used_fraction"], r.summary["used_heat_mwh"]
 ```
 
-Then run:
+**Edit-and-run script**: open `run_dcem.py`, edit the CONFIG block, run
+`python run_dcem.py`.
+
+## Model
+
+At each time step (UTC):
+
+1. **IT utilisation**
+   `u(t) = u0 · D(day) · (1 + S(h)) + x(t) + e(t)`, clipped to `[u_min, u_max]`, where
+   `h` is local mean solar time, `S(h) = a1 cos ωh + b1 sin ωh + a2 cos 2ωh + b2 sin 2ωh`
+   (ω = 2π/24), `D` the Monday–Sunday multipliers, `x` an AR(1) drift and `e` white noise.
+2. **IT power** `P_IT = C·(idle + (1 − idle)·u)` (default `idle = 0`).
+3. **Cooling** `P_cool = k·P_IT·f(T)` with a free-cooling threshold:
+   `f(T) = 1 + s·max(T − T_b, 0)`, `T_b = 12 °C`, `s = 0.03 /°C`.
+4. **Infrastructure** constant, `P_inf = 0.2·(PUE − 1)·C`.
+5. **PUE** `PUE(t) = (P_IT + P_cool + P_inf)/P_IT`; `k` is set by `pue_mode`:
+   - `reference` (default): the PUE you enter holds in free cooling (T ≤ 12 °C) at mean load;
+     warmer climates have a higher annual PUE;
+   - `annual`: the annual energy-weighted PUE equals the input (when a site's measured PUE
+     is known);
+   - `legacy`: the original equations.
+6. **Waste heat** `Q_w = 0.98·P_IT + 0.10·P_cool`; **recoverable** `Q_r = 0.40·Q_w`, available
+   at ~30 °C (air), ~45 °C (liquid) or ~50 °C (immersion).
+7. **Heat pump (optional)** `COP = η·T_sup/(T_sup − T_src)` (K, η = 0.5),
+   `P_hp = Q_r/(COP − 1)`, delivered heat `Q_r + P_hp`.
+
+The daily shape, weekly profile, noise and cooling response of the `colocation` and
+`enterprise` presets are calibrated to UK Power Networks metered data (2024) and tested on
+2025 (see Validation).
+
+All parameters are in `dcem.DCParams`; workload presets in `dcem.DC_TYPES`.
+
+## Output columns
+
+| Column | Unit | Meaning |
+|---|---|---|
+| `datetime` | UTC | start of step; values are means over the step |
+| `utilisation` | 0–1 | IT utilisation |
+| `it_load_kw`, `cooling_load_kw`, `infrastructure_kw`, `total_load_kw` | kW | electricity |
+| `outdoor_temp_c`, `relative_humidity_pct` | °C, % | ERA5 weather |
+| `waste_heat_kw`, `recoverable_heat_kw` | kW | heat |
+| `actual_pue` | – | instantaneous PUE |
+| `hp_cop`, `hp_electricity_kw`, `delivered_heat_kw`, `total_load_with_hp_kw` | –, kW | only with a heat pump |
+| `heat_demand_kw`, `used_heat_kw`, `unmet_demand_kw`, `surplus_heat_kw` | kW | only with a heat demand |
+
+Multiply kW by the step length (h) for kWh.
+
+## Validation
+
+See [`validation/`](validation/README.md).
+
+- **Weather input**: ERA5 vs 8 Met Office stations in Scotland (2015–2024), monthly mean
+  bias +0.43 °C, RMSE 0.78 °C, r = 0.988.
+- **Electricity demand**: UK Power Networks metered data from 82–83 data centres. Calibrated
+  on 2024, tested on 2025: whole-site daily profile within 0.34 % RMSE (co-located) and
+  0.71 % (enterprise); day-of-week r = 0.90–0.96; seasonal r = 0.86–0.93; short-term
+  variability within 8–21 %.
+- **Heat use**: against published schemes. Espoo: 82 % of recovered heat used (published
+  ~75 %); Stockholm: all heat used in 7 months (published: 8 coldest months).
+- **Cooling and IT/cooling split**: NREL ESIF data centre (script ready; awaiting data).
+
+## Tests
 
 ```bash
-python DC_energy_modelling_v2.py
+pytest                    # all tests (downloads a little ERA5 data)
+pytest -m "not network"   # offline only
 ```
 
-## Requirements
+## Data and licences
 
-- Python 3.8+
-- numpy, pandas, matplotlib, requests, openpyxl
-
-## License
-
-MIT License — see LICENSE file
+Weather: ERA5 (Hersbach et al., 2020) via [Open-Meteo](https://open-meteo.com) (CC BY 4.0).
+Code: MIT licence, see `LICENSE`.
 
 ## Author
 
-Mousa Zerai  
-University of Edinburgh
+Mousa Zerai, University of Edinburgh

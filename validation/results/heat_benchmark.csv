@@ -1,0 +1,8 @@
+scheme,quantity,published,dcem,note
+Espoo (Microsoft/Fortum),"share of recovered heat used, annual",~75 %,82%,"DC sized to cover 40 % of 2 TWh; ERA5 Espoo 2024; base 17 °C, DHW 20 %"
+Espoo,"same, sensitivity (3 years x base temp x DHW share)",~75 %,75% - 92%,"years 2022-24, base 15.5/17 °C, DHW 15/25 %"
+Odense (Meta/Fjernvarme Fyn),"heat-pump COP, 27 °C source -> 72.5 °C","source 27->15 °C, supply 70-75 °C (COP not published)",3.80,DCEM estimate (Carnot efficiency 0.5); not testable until a measured COP is published
+Odense,"heat-source temperature, air-cooled default",27 °C,30 °C,DCEM 'air' default; set source_temp_c to override
+Odense,HP operating hours,"~4,000 h/yr (80 GWh / 20 MW)",demand-limited (see Espoo),"consistent with DCEM's demand cap: full-load hours well below 8,760"
+Stockholm (Stockholm Exergi),months in which all DC heat is used,8 coldest months,7 months,5 MW DC vs space-heating-only demand (summer base load met by other plants)
+Stockholm (H&M),cooling-water temperature to heat pumps,~20 °C,30 °C (air default),DCEM's air default is optimistic for older air-cooled sites; use source_temp_c=20

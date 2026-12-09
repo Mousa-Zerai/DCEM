@@ -1,0 +1,283 @@
+"""
+Validation 3: cooling, PUE and heat reuse against the NREL/NLR ESIF data centre.
+
+Data (public, CC BY 4.0; check the licence on the landing page)
+----
+Clark, S. and Strelka, J. (2025). NLR HPC Facility Power Usage Effectiveness (PUE)
+Data. NLR Data Catalog, Golden, CO. DOI 10.7799/3015212.
+Files: README, power metrics (Parquet), weather station (Parquet). Put them in
+data/raw/esif/. Expected columns (from the catalogue listing; confirm with README):
+  power:   ts, cooling_kw, hvac_kw, it_power_kw, pump_kw, plug_and_light_kw, pue,
+           energy_reuse (ERE), day
+  weather: ts, outside_air_temp, outside_air_humidity, day
+ESIF is a warm-water liquid-cooled HPC data centre with cooling towers and heat
+reuse in the building (PUE ~1.03-1.06): it tests the low-PUE, liquid-cooled end.
+
+What is tested (the things UKPN meter data could not test)
+-------------
+1. Cooling response: cooling overhead / IT power vs outdoor temperature, dry-bulb
+   and wet-bulb (cooling towers follow wet-bulb). Hinge fit (threshold T_b, slope
+   above, slope below), compared with DCEM's free-cooling hinge.
+2. IT / cooling / infrastructure split: share of non-IT power that is cooling,
+   pumps, HVAC, plug & light; whether "infrastructure" is constant (DCEM assumes so).
+3. Driven prediction: DCEM fed with measured IT power and temperature
+   (``it_kw=``), with cooling parameters fitted on one year and tested on the next;
+   hourly PUE and cooling power error (RMSE, R^2, bias).
+4. Heat reuse: reused heat = (PUE - ERE) x IT. Share of IT energy reused, monthly
+   pattern (demand-limited: higher in winter), compared with DCEM's recoverable
+   heat and its demand-capped use.
+
+Usage
+-----
+    python validation/validate_esif.py --tz America/Denver
+    python validation/validate_esif.py --power p.parquet --weather w.parquet --temp-unit F
+Timestamps: give the time zone stated in the README (--tz); 'UTC' if already UTC.
+"""
+
+from __future__ import annotations
+
+import argparse
+import glob
+from pathlib import Path
+
+import numpy as np
+import pandas as pd
+
+from dcem import DCParams
+from dcem.model import simulate_profile
+
+OUT = Path(__file__).parent / "results"
+
+
+# ── Loading ────────────────────────────────────────────────────────────────
+
+def _read(path):
+    return pd.read_parquet(path) if str(path).endswith(".parquet") else pd.read_csv(path)
+
+
+def _find(pattern_words):
+    files = sorted(glob.glob("data/raw/esif/*.parquet")) + sorted(glob.glob("data/raw/esif/*.csv*"))
+    for f in files:
+        if all(w in f.lower() for w in pattern_words):
+            return f
+    return None
+
+
+def _ts(df, tz):
+    t = pd.to_datetime(df["ts"], utc=False)
+    if t.dt.tz is None:
+        t = t.dt.tz_localize(tz, ambiguous="NaT", nonexistent="shift_forward")
+    return t.dt.tz_convert("UTC")
+
+
+def stull_wet_bulb(t_c, rh):
+    """Wet-bulb temperature (°C) from dry-bulb and RH (%), Stull (2011)."""
+    t, rh = np.asarray(t_c, float), np.clip(np.asarray(rh, float), 1, 100)
+    return (t * np.arctan(0.151977 * np.sqrt(rh + 8.313659)) + np.arctan(t + rh)
+            - np.arctan(rh - 1.676331) + 0.00391838 * rh ** 1.5 * np.arctan(0.023101 * rh)
+            - 4.686035)
+
+
+def load(power_path=None, weather_path=None, tz="America/Denver", temp_unit="auto",
+         step="1h") -> pd.DataFrame:
+    power_path = power_path or _find(["pue"])
+    weather_path = weather_path or _find(["outside"])
+    if not power_path or not weather_path:
+        raise SystemExit("ESIF files not found in data/raw/esif/ (power: *PUE*, weather: *outside*). "
+                         "See the docstring.")
+    pw, wx = _read(power_path), _read(weather_path)
+    pw["utc"], wx["utc"] = _ts(pw, tz), _ts(wx, tz)
+    num = lambda d: d.drop(columns=[c for c in d.columns if c in ("ts", "day")]).set_index("utc") \
+        .apply(pd.to_numeric, errors="coerce")  # noqa: E731
+    p = num(pw).resample(step).mean()
+    w = num(wx).resample(step).mean()
+    df = p.join(w, how="inner")
+    t = df["outside_air_temp"]
+    if temp_unit == "F" or (temp_unit == "auto" and t.quantile(0.99) > 45):
+        df["outside_air_temp"] = (t - 32) * 5 / 9
+        unit = "F (converted)"
+    else:
+        unit = "C"
+    df["t_wb"] = stull_wet_bulb(df["outside_air_temp"], df["outside_air_humidity"])
+    df.attrs.update(power=power_path, weather=weather_path, tz=tz, temp_unit=unit)
+    # physical sanity filters
+    df = df[(df["it_power_kw"] > 0) & (df["pue"].between(1.0, 2.0))]
+    return df.dropna(subset=["it_power_kw", "cooling_kw", "outside_air_temp"])
+
+
+# ── Analyses ───────────────────────────────────────────────────────────────
+
+def hinge_fit(x, y, grid=np.arange(-5, 25.5, 0.5)):
+    """y = a + b_below*min(x-Tb,0) + b_above*max(x-Tb,0); grid search on Tb."""
+    x, y = np.asarray(x, float), np.asarray(y, float)
+    ok = np.isfinite(x) & np.isfinite(y)
+    x, y = x[ok], y[ok]
+    best = None
+    for tb in grid:
+        A = np.column_stack([np.ones(len(x)), np.minimum(x - tb, 0), np.maximum(x - tb, 0)])
+        c, *_ = np.linalg.lstsq(A, y, rcond=None)
+        sse = float(((A @ c - y) ** 2).sum())
+        if best is None or sse < best[0]:
+            best = (sse, tb, c)
+    sse, tb, c = best
+    r2 = 1 - sse / float(((y - y.mean()) ** 2).sum())
+    # relative slopes: per °C, as a fraction of the value at the threshold
+    return {"t_base_c": float(tb), "level_at_tb": float(c[0]), "slope_above_abs": float(c[2]),
+            "slope_below_abs": float(c[1]), "slope_above_rel": float(c[2] / c[0]),
+            "slope_below_rel": float(c[1] / c[0]), "r2": float(r2), "n": int(len(x))}
+
+
+def overhead_columns(df):
+    cool = df["cooling_kw"].fillna(0) + df.get("pump_kw", 0).fillna(0) + df.get("hvac_kw", 0).fillna(0)
+    infra = df.get("plug_and_light_kw", pd.Series(0, index=df.index)).fillna(0)
+    return cool, infra
+
+
+def split_stats(df):
+    cool, infra = overhead_columns(df)
+    other = (df["pue"] - 1) * df["it_power_kw"] - cool - infra    # e.g. UPS / distribution losses
+    tot_over = (df["pue"] - 1) * df["it_power_kw"]
+    E = lambda s: float(s.sum())  # noqa: E731
+    return {
+        "annual_pue_energy_weighted": float((df["pue"] * df["it_power_kw"]).sum() / df["it_power_kw"].sum()),
+        "mean_it_kw": float(df["it_power_kw"].mean()),
+        "share_cooling_of_overhead": E(df["cooling_kw"]) / E(tot_over),
+        "share_pumps_of_overhead": E(df.get("pump_kw", 0 * cool)) / E(tot_over),
+        "share_hvac_of_overhead": E(df.get("hvac_kw", 0 * cool)) / E(tot_over),
+        "share_plug_light_of_overhead": E(infra) / E(tot_over),
+        "share_unaccounted_of_overhead": E(other) / E(tot_over),
+        "plug_light_cv": float(infra.std() / infra.mean()) if infra.mean() > 0 else np.nan,
+        "it_cv": float(df["it_power_kw"].std() / df["it_power_kw"].mean()),
+    }
+
+
+def driven_prediction(df_fit, df_test, temp_col, tb, slope_above, slope_below):
+    """DCEM with measured IT and temperature; returns metrics on the test period."""
+    cool_fit, infra_fit = overhead_columns(df_fit)
+    pue_free = float(1 + ((cool_fit + infra_fit) / df_fit["it_power_kw"])[df_fit[temp_col] <= tb].mean())
+    cap = float(df_fit["it_power_kw"].max() * 1.05)
+    infra_share = float(infra_fit.mean() / ((pue_free - 1) * cap))
+    p = DCParams(it_capacity_kw=cap, pue=pue_free, pue_mode="reference",
+                 cooling_t_base_c=tb, cooling_slope_above=slope_above, cooling_slope_below=slope_below,
+                 infra_share=min(max(infra_share, 0.0), 0.95), noise_sd=0, white_sd=0,
+                 temp_factor_min=0.0, temp_factor_max=5.0)
+    out = {}
+    for name, d in (("fit", df_fit), ("test", df_test)):
+        idx = pd.DatetimeIndex(d.index)
+        sim, _ = simulate_profile(idx, d[temp_col].to_numpy(), p, it_kw=d["it_power_kw"].to_numpy())
+        cool_obs, infra_obs = overhead_columns(d)
+        obs = (cool_obs + infra_obs).to_numpy()
+        mod = (sim["cooling_load_kw"] + sim["infrastructure_kw"]).to_numpy()
+        pue_obs = 1 + obs / d["it_power_kw"].to_numpy()
+        pue_mod = sim["actual_pue"].to_numpy()
+        out[name] = {
+            "overhead_rmse_kw": float(np.sqrt(np.mean((mod - obs) ** 2))),
+            "overhead_bias_pct": float((mod.sum() - obs.sum()) / obs.sum() * 100),
+            "overhead_r2": float(1 - ((mod - obs) ** 2).sum() / ((obs - obs.mean()) ** 2).sum()),
+            "pue_rmse": float(np.sqrt(np.mean((pue_mod - pue_obs) ** 2))),
+            "annual_pue_obs": float(1 + obs.sum() / d["it_power_kw"].sum()),
+            "annual_pue_model": float(1 + mod.sum() / d["it_power_kw"].sum()),
+        }
+    return out, p
+
+
+def heat_reuse(df):
+    if "energy_reuse" not in df:
+        return None, None
+    ere = df["energy_reuse"]
+    reuse_kw = ((df["pue"] - ere) * df["it_power_kw"]).clip(lower=0)
+    m = pd.DataFrame({"reuse_mwh": reuse_kw.groupby(df.index.month).sum() / 1000,
+                      "it_mwh": df["it_power_kw"].groupby(df.index.month).sum() / 1000,
+                      "temp_c": df["outside_air_temp"].groupby(df.index.month).mean()})
+    m["reuse_share_of_it"] = m["reuse_mwh"] / m["it_mwh"]
+    tot = {"reuse_share_of_it_annual": float(reuse_kw.sum() / df["it_power_kw"].sum()),
+           "reuse_winter_share_DJF": float(m.loc[[12, 1, 2], "reuse_share_of_it"].mean()),
+           "reuse_summer_share_JJA": float(m.loc[[6, 7, 8], "reuse_share_of_it"].mean()),
+           "dcem_recoverable_share_of_it_default": 0.40 * 0.98}
+    return tot, m
+
+
+# ── Main ───────────────────────────────────────────────────────────────────
+
+def main(argv=None):
+    ap = argparse.ArgumentParser(description="ESIF cooling / PUE / heat-reuse validation")
+    ap.add_argument("--power")
+    ap.add_argument("--weather")
+    ap.add_argument("--tz", default="America/Denver", help="time zone of 'ts' (see README)")
+    ap.add_argument("--temp-unit", choices=["auto", "C", "F"], default="auto")
+    ap.add_argument("--out", default=str(OUT))
+    a = ap.parse_args(argv)
+    out = Path(a.out)
+    out.mkdir(parents=True, exist_ok=True)
+
+    df = load(a.power, a.weather, a.tz, a.temp_unit)
+    years = sorted(set(df.index.year))
+    counts = df.groupby(df.index.year).size()
+    full = [y for y in years if counts[y] > 0.8 * 8760]
+    print(f"Loaded {len(df):,} hourly rows {df.index.min():%Y-%m-%d} to {df.index.max():%Y-%m-%d}; "
+          f"temperature unit {df.attrs['temp_unit']}; ts time zone {df.attrs['tz']}; "
+          f"near-complete years: {full}")
+
+    cool, infra = overhead_columns(df)
+    df["cool_over_it"] = cool / df["it_power_kw"]
+    rows = []
+    for col, label in (("outside_air_temp", "dry-bulb"), ("t_wb", "wet-bulb")):
+        h = hinge_fit(df[col], df["cool_over_it"])
+        rows.append({"driver": label, **h})
+        print(f"cooling/IT vs {label}: T_b {h['t_base_c']:.1f} °C, slope above {h['slope_above_rel']*100:.2f} %/°C, "
+              f"below {h['slope_below_rel']*100:.2f} %/°C, R² {h['r2']:.2f}")
+    hinge = pd.DataFrame(rows)
+    hinge.to_csv(out / "esif_cooling_hinge.csv", index=False, float_format="%.5f")
+
+    split = split_stats(df)
+    pd.Series(split).to_csv(out / "esif_power_split.csv", header=["value"])
+    print("power split:", {k: round(v, 3) for k, v in split.items()})
+
+    best = hinge.loc[hinge["r2"].idxmax()]
+    col = "outside_air_temp" if best["driver"] == "dry-bulb" else "t_wb"
+    if len(full) >= 2:
+        fit_y, test_y = full[-2], full[-1]
+        pred, p = driven_prediction(df[df.index.year == fit_y], df[df.index.year == test_y], col,
+                                    best["t_base_c"], best["slope_above_rel"], best["slope_below_rel"])
+        print(f"driven prediction ({best['driver']}), fit {fit_y} -> test {test_y}:", pred)
+        pd.DataFrame(pred).T.to_csv(out / "esif_driven_prediction.csv", float_format="%.5f")
+
+    reuse, monthly = heat_reuse(df)
+    if reuse:
+        print("heat reuse:", {k: round(v, 3) for k, v in reuse.items()})
+        pd.Series(reuse).to_csv(out / "esif_heat_reuse.csv", header=["value"])
+        monthly.to_csv(out / "esif_heat_reuse_monthly.csv", float_format="%.4f")
+
+    plot(df, hinge, monthly, out / "esif_validation.png")
+    print(f"Results written to {out}")
+
+
+def plot(df, hinge, monthly, path):
+    import matplotlib
+    matplotlib.use("Agg")
+    import matplotlib.pyplot as plt
+    fig, ax = plt.subplots(1, 3, figsize=(16, 4.8), constrained_layout=True)
+    for a_, (col, label) in zip(ax[:2], (("outside_air_temp", "dry-bulb"), ("t_wb", "wet-bulb"))):
+        a_.scatter(df[col], df["cool_over_it"] * 100, s=1, alpha=0.15)
+        h = hinge[hinge["driver"] == label].iloc[0]
+        x = np.linspace(df[col].min(), df[col].max(), 200)
+        y = h["level_at_tb"] + h["slope_below_abs"] * np.minimum(x - h["t_base_c"], 0) \
+            + h["slope_above_abs"] * np.maximum(x - h["t_base_c"], 0)
+        a_.plot(x, y * 100, "r", lw=2, label=f"hinge T_b={h['t_base_c']:.1f} °C, R²={h['r2']:.2f}")
+        a_.set(xlabel=f"Outdoor {label} temperature (°C)", ylabel="Cooling overhead / IT (%)",
+               title=f"ESIF cooling vs {label}")
+        a_.legend(fontsize=8)
+        a_.grid(alpha=0.3)
+    if monthly is not None:
+        a_ = ax[2]
+        a_.bar(monthly.index, monthly["reuse_share_of_it"] * 100, label="ESIF reused heat / IT energy")
+        a_.axhline(0.40 * 0.98 * 100, color="r", ls="--", label="DCEM recoverable (default 39 %)")
+        a_.set(xlabel="Month", ylabel="%", title="Heat reuse by month", xticks=range(1, 13))
+        a_.legend(fontsize=8)
+        a_.grid(alpha=0.3)
+    fig.savefig(path, dpi=150)
+    plt.close(fig)
+
+
+if __name__ == "__main__":
+    main()
