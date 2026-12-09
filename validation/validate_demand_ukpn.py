@@ -1,40 +1,50 @@
 """
-Validation 2: electricity demand shape and variability vs UK Power Networks data.
+Validation 2: electricity demand vs UK Power Networks metered data.
+Calibrate on one year, test on another (out-of-sample).
 
 Data
 ----
-UKPN "Data Centre Demand Profiles" (ukpn-data-centre-demand-profiles), CC BY 4.0.
-96 data centres in London, South East and East of England, half-hourly, 2023 onwards.
-``hh_utilisation_ratio`` = observed apparent import power / maximum import capacity
-of the site's meter(s). It is a whole-site meter reading (IT + cooling +
-infrastructure), so the comparison is made on DCEM's ``total_load_kw``.
+UKPN "Data Centre Demand Profiles" (ukpn-data-centre-demand-profiles), CC BY 4.0:
+96 data centres (18 enterprise, 78 co-located) in London, South East and East of
+England, half-hourly from January 2023. ``hh_utilisation_ratio`` = observed
+apparent import power / maximum import capacity, summed over a site's meters. It
+is a whole-site quantity (IT + cooling + infrastructure), so it is compared with
+DCEM ``total_load_kw``.
 
-Download: https://ukpowernetworks.opendatasoft.com/explore/dataset/ukpn-data-centre-demand-profiles/export/
-(Parquet, whole dataset; free login). Save to data/raw/ukpn/.
+Download (free login): https://ukpowernetworks.opendatasoft.com/explore/dataset/ukpn-data-centre-demand-profiles/export/
+Parquet, whole dataset → data/raw/ukpn/
 
 Method
 ------
-1. Cleaning, per site: drop zero readings (site offline / not yet energised);
-   drop spikes above Q3 + 5 IQR of that site; keep sites with >= 300 valid days
-   in the analysis year.
-2. Normalise each site by its own mean in the analysis year. The absolute ratio
-   (mean ~0.2-0.4) depends on how much spare import capacity a site holds, which
-   is not a property DCEM models; the *shape* is.
-3. Metrics per site: mean weekday daily profile (UTC) and its peak hour and
-   relative amplitude; weekend/weekday ratio; monthly profile; residual
-   variability after removing the site's mean week and a 7-day rolling mean
-   (sd, half-hour step sd, correlation time).
-4. Run DCEM for London on the same year and compute the same metrics on
-   total_load_kw, for each workload preset.
-5. Calibrate the enterprise and colocation presets so DCEM reproduces the UKPN
-   median site of that type (iterative matching of amplitude, peak hour,
-   weekend ratio, residual sd and correlation time).
+Cleaning, per site and year: zero readings removed (offline / not energised),
+spikes above Q3 + 5 IQR removed, sites with < 300 valid days dropped. Each site is
+normalised by its own mean, because the absolute ratio reflects spare import
+capacity, which DCEM does not model. Year-on-year trends (sites growing or
+shrinking) are removed with a centred 365-day rolling mean for the temperature
+analysis.
+
+Metrics, computed identically for every UKPN site and for DCEM:
+  shape   weekday daily profile (UTC): two Fourier harmonics, peak hour, amplitude;
+          Monday-Sunday profile; detrended monthly profile
+  weather slope of daily whole-site load on daily mean ERA5 temperature above and
+          below 12 °C (hinge regression with day-of-week terms)
+  noise   residual after removing the mean week and a 7-day rolling mean:
+          sd, half-hour step sd, lag-1 autocorrelation, correlation time
+
+Calibration (per workload type, to the UKPN median site):
+  1. cooling slope above the free-cooling threshold  ← weather metric
+  2. daily Fourier coefficients and day-of-week profile, noise off  ← shape metrics
+  3. AR(1) sd and correlation time + white-noise sd   ← noise metrics (closed form,
+     then iterated through the same detrending as the data)
+
+Evaluation: the calibrated model (calibration year) is run with the weather of the
+test year and compared with the test year's data, alongside two baselines:
+the April 2025 model (legacy/) and DCEM v0.1 before calibration.
 
 Usage
 -----
-    python validation/validate_demand_ukpn.py                       # 2024
-    python validation/validate_demand_ukpn.py --year 2025 --data path/to/file.parquet
-Outputs in validation/results/: ukpn_*.csv, ukpn_*.png, ukpn_calibrated_presets.json
+    python validation/validate_demand_ukpn.py --calib-year 2024 --test-year 2025
+Outputs: validation/results/ukpn_*.csv, ukpn_*.png, ukpn_calibrated_presets.json
 """
 
 from __future__ import annotations
@@ -50,17 +60,30 @@ import pandas as pd
 
 from dcem import DCParams, simulate
 from dcem.locations import from_coordinates
+from dcem.weather import fetch_year
 
 # UKPN licence areas centre on London; fixed coordinates keep runs reproducible/offline
 LONDON = from_coordinates(51.5072, -0.1276, "London")
-
 OUT = Path(__file__).parent / "results"
-HH = 48                                  # half-hours per day
+HH = 48
+T_HINGE = 12.0
+TYPES = {"Enterprise": "enterprise", "Co-located": "colocation"}
+
+# v0.1 as first released (single cosine, weekend drop, AR(1) only, linear cooling
+# 2 %/°C around 15 °C): the starting point that the UKPN calibration improves on.
+_PRE = dict(white_sd=0.0, cooling_t_base_c=15.0, cooling_slope_above=0.02,
+            cooling_slope_below=0.02, temp_factor_min=0.7, temp_factor_max=1.5)
+PRE_UKPN = {
+    "enterprise": DCParams(dc_type="enterprise", daily_amplitude=0.07, peak_hour=14.0,
+                           weekend_drop=0.035, noise_sd=0.015, noise_tau_h=11.0, **_PRE),
+    "colocation": DCParams(dc_type="colocation", daily_amplitude=0.03, peak_hour=14.0,
+                           weekend_drop=0.01, noise_sd=0.010, noise_tau_h=24.0, **_PRE),
+}
 
 
-# ── Loading and cleaning ───────────────────────────────────────────────────
+# ── Data ───────────────────────────────────────────────────────────────────
 
-def load_ukpn(path: str | None) -> pd.DataFrame:
+def load_ukpn(path: str | None = None) -> pd.DataFrame:
     if path is None:
         files = sorted(glob.glob("data/raw/ukpn/*.parquet")) + sorted(glob.glob("data/raw/ukpn/*.csv"))
         if not files:
@@ -76,95 +99,48 @@ def load_ukpn(path: str | None) -> pd.DataFrame:
 
 
 def clean(df: pd.DataFrame, year: int, min_days: int = 300) -> tuple[pd.DataFrame, pd.DataFrame]:
-    """Return (clean half-hourly data for ``year``, per-site cleaning log)."""
-    d = df[df["utc"].dt.year == year].copy()
-    log = []
-    keep = []
+    d = df[df["utc"].dt.year == year]
+    log, keep = [], []
     for site, g in d.groupby("site"):
         n0 = len(g)
         g = g[g["ratio"] > 0]
         n_zero = n0 - len(g)
-        if len(g) == 0:
-            log.append(dict(site=site, dc_type=None, n=n0, zeros=n_zero, spikes=0,
-                            valid_days=0, kept=False))
+        if g.empty:
+            log.append(dict(site=site, dc_type=None, n=n0, zeros=n_zero, spikes=0, valid_days=0, kept=False))
             continue
         q1, q3 = g["ratio"].quantile([0.25, 0.75])
         hi = q3 + 5 * (q3 - q1)
         n_spike = int((g["ratio"] > hi).sum())
         g = g[g["ratio"] <= hi]
         days = g["utc"].dt.floor("D").nunique()
-        ok = days >= min_days
-        log.append(dict(site=site, dc_type=g["dc_type"].iloc[0], n=n0, zeros=n_zero,
-                        spikes=n_spike, valid_days=days, mean_ratio=g["ratio"].mean(), kept=ok))
-        if ok:
+        log.append(dict(site=site, dc_type=g["dc_type"].iloc[0], n=n0, zeros=n_zero, spikes=n_spike,
+                        valid_days=days, mean_ratio=g["ratio"].mean(), kept=days >= min_days))
+        if days >= min_days:
             keep.append(g)
     return pd.concat(keep), pd.DataFrame(log)
 
 
-# ── Metrics (same code for UKPN sites and DCEM) ────────────────────────────
+def daily_temperature(years) -> pd.Series:
+    t = pd.concat([fetch_year(LONDON, y, variables=("temperature_2m",)) for y in years])
+    d = t["temperature_2m"].resample("1D").mean()
+    d.index = d.index.tz_convert(None)
+    return d
 
-def series_metrics(t: pd.DatetimeIndex, x: np.ndarray) -> dict:
-    """Shape and variability metrics of one half-hourly series (any units)."""
-    s = pd.Series(np.asarray(x, float), index=t).sort_index()
-    s = s / s.mean()
-    slot = s.index.hour * 2 + s.index.minute // 30
-    dow = s.index.day_of_week
-    wk = s[dow < 5]
-    prof = wk.groupby(slot[dow < 5]).mean().reindex(range(HH))
-    peak_slot = _refine_peak(prof.to_numpy())
-    amp = float((prof.max() - prof.min()) / 2)
-    weekend_ratio = float(s[dow >= 5].mean() / wk.mean())
-    month = s.groupby(s.index.month).mean()
-    # residual after removing the mean week (day-of-week x half-hour)
-    key = dow * HH + slot
-    week = s.groupby(key).transform("mean")
-    resid = (s - week)
-    # remove slow drift (seasonal cooling, multi-day weather) so that the
-    # residual describes short-term variability; applied identically to data and model
-    resid = resid - resid.rolling("7D", center=True, min_periods=48).mean()
-    # contiguous half-hours only for step and autocorrelation
-    full = resid.reindex(pd.date_range(resid.index.min(), resid.index.max(), freq="30min"))
-    step = full.diff().dropna()
-    r = full.to_numpy()
-    lag = lambda k: pd.Series(r).autocorr(k)  # noqa: E731
-    lag_steps = (1, 2, 3, 4, 6, 8, 12, 16, 24, 36, 48, 72, 96, 144, 192)
-    acf = [lag(k) for k in lag_steps]
-    # correlation time: lag where ACF first falls below 1/e (linear interpolation)
-    lags_h = np.array(lag_steps) / 2.0
-    a = np.array(acf)
-    tau = np.nan
-    below = np.where(a < np.exp(-1))[0]
-    if len(below):
-        i = below[0]
-        if i == 0:
-            tau = 0.5 * (1 - np.exp(-1)) / max(1 - a[0], 1e-9)
-        else:
-            x0, x1, y0, y1 = lags_h[i - 1], lags_h[i], a[i - 1], a[i]
-            tau = x0 + (np.exp(-1) - y0) * (x1 - x0) / (y1 - y0)
-    # weekday profile in GMT (Nov-Feb) and BST (May-Aug) months: is the peak tied to clock time?
-    def peak_hour(months):
-        m = wk[wk.index.month.isin(months)]
-        p = m.groupby(m.index.hour * 2 + m.index.minute // 30).mean()
-        return p.idxmax() / 2 if len(p) else np.nan
-    return {
-        "peak_hour_utc": peak_slot / 2 + 0.25,   # slot centre
-        "peak_hour_utc_winter": peak_hour([11, 12, 1, 2]),
-        "peak_hour_utc_summer": peak_hour([5, 6, 7, 8]),
-        "daily_amp_rel": amp,
-        "weekend_ratio": weekend_ratio,
-        "resid_sd_rel": float(resid.std()),
-        "step_sd_rel": float(step.std()),
-        "acf_30min": float(a[0]),
-        "tau_h": float(tau),
-        "winter_summer_ratio": float(month.reindex([12, 1, 2]).mean() / month.reindex([6, 7, 8]).mean()),
-        "_profile": prof.to_numpy(),
-        "_month": month.reindex(range(1, 13)).to_numpy(),
-        "_dow": s.groupby(dow).mean().reindex(range(7)).to_numpy(),
-    }
+
+# ── Metrics ────────────────────────────────────────────────────────────────
+
+def fourier2(profile: np.ndarray) -> np.ndarray:
+    """(a1, b1, a2, b2) of a 48-slot profile normalised to mean 1 (slot centres)."""
+    p = profile / np.nanmean(profile)
+    h = (np.arange(HH) + 0.5) / 2
+    w = 2 * np.pi * h / 24
+    A = np.column_stack([np.ones(HH), np.cos(w), np.sin(w), np.cos(2 * w), np.sin(2 * w)])
+    ok = np.isfinite(p)
+    c, *_ = np.linalg.lstsq(A[ok], p[ok], rcond=None)
+    return c[1:]
 
 
 def _refine_peak(p: np.ndarray) -> float:
-    """Peak position in slots, refined by a parabola through the max and its neighbours (circular)."""
     i = int(np.nanargmax(p))
     y0, y1, y2 = p[(i - 1) % len(p)], p[i], p[(i + 1) % len(p)]
     den = y0 - 2 * y1 + y2
@@ -172,172 +148,371 @@ def _refine_peak(p: np.ndarray) -> float:
     return (i + float(np.clip(off, -0.5, 0.5))) % len(p)
 
 
-SCALARS = ["peak_hour_utc", "peak_hour_utc_winter", "peak_hour_utc_summer", "daily_amp_rel",
-           "weekend_ratio", "resid_sd_rel", "step_sd_rel", "acf_30min", "tau_h",
-           "winter_summer_ratio"]
+def shape_noise_metrics(t: pd.DatetimeIndex, x: np.ndarray) -> dict:
+    s = pd.Series(np.asarray(x, float), index=t).sort_index()
+    s = s / s.mean()
+    slot = s.index.hour * 2 + s.index.minute // 30
+    dow = s.index.day_of_week
+    wd = dow < 5
+    prof = s[wd].groupby(slot[wd]).mean().reindex(range(HH)).to_numpy()
+    dowp = s.groupby(dow).mean().reindex(range(7)).to_numpy()
+    dowp = dowp / dowp.mean()
+    key = dow * HH + slot
+    resid = s - s.groupby(key).transform("mean")
+    resid = resid - resid.rolling("7D", center=True, min_periods=48).mean()
+    full = resid.reindex(pd.date_range(resid.index.min(), resid.index.max(), freq="30min"))
+    r = pd.Series(full.to_numpy())
+    lag_steps = (1, 2, 3, 4, 6, 8, 12, 16, 24, 36, 48, 72, 96)
+    acf = np.array([r.autocorr(k) for k in lag_steps])
+    lags_h = np.array(lag_steps) / 2.0
+    tau = np.nan
+    below = np.where(acf < np.exp(-1))[0]
+    if len(below):
+        i = below[0]
+        if i == 0:
+            tau = 0.5
+        else:
+            tau = lags_h[i - 1] + (np.exp(-1) - acf[i - 1]) * (lags_h[i] - lags_h[i - 1]) / (acf[i] - acf[i - 1])
+    f = fourier2(prof)
+    return {
+        "peak_hour_utc": _refine_peak(prof) / 2 + 0.25,
+        "daily_amp_rel": float((np.nanmax(prof) - np.nanmin(prof)) / 2 / np.nanmean(prof)),
+        "weekend_ratio": float(dowp[5:].mean() / dowp[:5].mean()),
+        "resid_sd": float(resid.std()),
+        "step_sd": float(full.diff().std()),
+        "acf1": float(acf[0]),
+        "tau_h": float(tau),
+        "a1": f[0], "b1": f[1], "a2": f[2], "b2": f[3],
+        "_profile": prof / np.nanmean(prof), "_dow": dowp,
+    }
 
 
-def site_table(d: pd.DataFrame) -> tuple[pd.DataFrame, dict]:
+def weather_metrics(daily_load: pd.Series, daily_t: pd.Series, detrend: bool) -> dict:
+    """Hinge regression of daily load (normalised) on daily mean temperature."""
+    y = daily_load.copy()
+    if detrend:
+        y = y / y.rolling("365D", center=True, min_periods=300).mean()
+    else:
+        y = y / y.mean()
+    df = pd.DataFrame({"y": y, "T": daily_t}).dropna()
+    df = df[(df["y"] > 0.7) & (df["y"] < 1.3)]
+    if len(df) < 200:
+        return {"slope_above": np.nan, "slope_below": np.nan, "_month": np.full(12, np.nan)}
+    dow = pd.get_dummies(df.index.day_of_week, prefix="d", drop_first=True).astype(float).to_numpy()
+    A = np.column_stack([np.ones(len(df)), np.minimum(df["T"] - T_HINGE, 0),
+                         np.maximum(df["T"] - T_HINGE, 0), dow])
+    c, *_ = np.linalg.lstsq(A, df["y"].to_numpy(), rcond=None)
+    month = df["y"].groupby(df.index.month).mean().reindex(range(1, 13)).to_numpy()
+    return {"slope_below": float(c[1]), "slope_above": float(c[2]),
+            "summer_winter": float(np.nanmean(month[5:8]) / np.nanmean(month[[0, 1, 11]])),
+            "_month": month / np.nanmean(month)}
+
+
+SCALARS = ["peak_hour_utc", "daily_amp_rel", "weekend_ratio", "resid_sd", "step_sd",
+           "acf1", "tau_h", "slope_above", "slope_below", "summer_winter"]
+
+
+def site_metrics(raw: pd.DataFrame, year: int, daily_t: pd.Series):
+    d, log = clean(raw, year)
     rows, curves = [], {}
     for site, g in d.groupby("site"):
-        m = series_metrics(pd.DatetimeIndex(g["utc"]), g["ratio"].to_numpy())
-        curves[site] = {k: m.pop(k) for k in ("_profile", "_month", "_dow")}
-        rows.append({"site": site, "dc_type": g["dc_type"].iloc[0], **m})
-    return pd.DataFrame(rows), curves
+        m = shape_noise_metrics(pd.DatetimeIndex(g["utc"]), g["ratio"].to_numpy())
+        # weather metric uses the site's full record for detrending, then this year
+        all_g = raw[(raw["site"] == site) & (raw["ratio"] > 0)]
+        dl = all_g.set_index("utc")["ratio"].resample("1D").agg(["mean", "count"])
+        dl = dl.loc[dl["count"] >= 40, "mean"]
+        dl.index = dl.index.tz_convert(None)
+        wm_all = dl / dl.rolling("365D", center=True, min_periods=300).mean()
+        wm = weather_metrics(wm_all[wm_all.index.year == year] * 1.0, daily_t, detrend=False)
+        curves[site] = {"_profile": m.pop("_profile"), "_dow": m.pop("_dow"), "_month": wm.pop("_month")}
+        rows.append({"site": site, "dc_type": g["dc_type"].iloc[0], **m, **wm})
+    return pd.DataFrame(rows), curves, log
 
 
-def model_metrics(params: DCParams, year: int, weather=None) -> tuple[dict, object]:
-    r = simulate(LONDON, year, 0.5, params, weather=weather)
-    m = series_metrics(pd.DatetimeIndex(r.profile["datetime"]), r.profile["total_load_kw"].to_numpy())
-    return m, r.weather
+def model_metrics(params: DCParams, year: int, daily_t: pd.Series, weather=None, total=None):
+    if total is None:
+        r = simulate(LONDON, year, 0.5, params, weather=weather)
+        t, total = pd.DatetimeIndex(r.profile["datetime"]), r.profile["total_load_kw"].to_numpy()
+        weather = r.weather
+    else:
+        t = total.index
+        total = total.to_numpy()
+    m = shape_noise_metrics(t, total)
+    dl = pd.Series(total, index=t).resample("1D").mean()
+    dl.index = dl.index.tz_convert(None)
+    wm = weather_metrics(dl, daily_t, detrend=False)
+    m.update(wm)
+    return m, weather
 
 
 # ── Calibration ────────────────────────────────────────────────────────────
 
-def calibrate(target: dict, base: DCParams, year: int, weather, iters: int = 6) -> DCParams:
-    """Match daily amplitude, peak hour, weekend ratio, residual sd and correlation time."""
+def calibrate(target: dict, base: DCParams, year: int, daily_t: pd.Series, weather) -> DCParams:
     p = base.resolved()
-    for _ in range(iters):
-        m, _ = model_metrics(p, year, weather)
-        p = replace(
-            p,
-            daily_amplitude=max(p.daily_amplitude * target["daily_amp_rel"] / max(m["daily_amp_rel"], 1e-6), 0.0),
-            peak_hour=(p.peak_hour + (target["peak_hour_utc"] - m["peak_hour_utc"])) % 24,
-            weekend_drop=float(np.clip(p.weekend_drop + (m["weekend_ratio"] - target["weekend_ratio"]), 0, 0.5)),
-            noise_sd=max(p.noise_sd * target["resid_sd_rel"] / max(m["resid_sd_rel"], 1e-6), 0.0),
-            noise_tau_h=float(np.clip(p.noise_tau_h * target["tau_h"] / max(m["tau_h"], 1e-3), 0.5, 500))
-            if np.isfinite(target["tau_h"]) and np.isfinite(m["tau_h"]) else p.noise_tau_h,
-        )
-    return p
+    quiet = dict(noise_sd=0.0, white_sd=0.0)
+
+    # 1. cooling slope above the free-cooling threshold (noise off)
+    s = p.cooling_slope_above
+    for _ in range(5):
+        m, _ = model_metrics(replace(p, cooling_slope_above=s, **quiet), year, daily_t, weather)
+        if m["slope_above"] > 0 and np.isfinite(target["slope_above"]):
+            s *= target["slope_above"] / m["slope_above"]
+    p = replace(p, cooling_slope_above=float(max(s, 0.0)))
+
+    # 2. daily Fourier coefficients and day-of-week profile (noise off)
+    z_t = np.array([complex(target["a1"], target["b1"]), complex(target["a2"], target["b2"])])
+    z_it = z_t.copy()
+    dow_t = np.asarray(target["_dow"])
+    dow_it = dow_t.copy()
+    for _ in range(6):
+        four = (z_it[0].real, z_it[0].imag, z_it[1].real, z_it[1].imag)
+        m, _ = model_metrics(replace(p, daily_fourier=four, dow_profile=tuple(dow_it), **quiet),
+                             year, daily_t, weather)
+        z_m = np.array([complex(m["a1"], m["b1"]), complex(m["a2"], m["b2"])])
+        z_it = z_it * np.where(np.abs(z_m) > 1e-9, z_t / z_m, 1.0)
+        dow_it = dow_it * dow_t / m["_dow"]
+        dow_it = dow_it / dow_it.mean()
+    p = replace(p, daily_fourier=tuple(float(v) for v in (z_it[0].real, z_it[0].imag,
+                                                          z_it[1].real, z_it[1].imag)),
+                dow_profile=tuple(float(v) for v in dow_it),
+                daily_amplitude=None, peak_hour=None, weekend_drop=None)
+
+    # 3. noise: AR(1) + white from (resid sd, step sd, correlation time); closed form
+    #    on "effective" targets that are corrected for the detrending, iterated.
+    scale = p.base_utilization * 1.0          # utilisation per unit of normalised IT load
+    eff = {k: target[k] for k in ("resid_sd", "step_sd", "tau_h")}
+    for _ in range(6):
+        V, S, tau = eff["resid_sd"] ** 2, eff["step_sd"] ** 2, max(eff["tau_h"], 0.75)
+        acf1 = float(np.clip(1 - S / (2 * V), 0.05, 0.995))
+        m_steps = tau / 0.5
+        phi = float(np.clip((np.exp(-1) / acf1) ** (1 / max(m_steps - 1, 0.5)), 0.05, 0.999))
+        a = float(np.clip(acf1 / phi, 0.0, 1.0))
+        it_share = 1.0 / (base.pue if base.pue_mode != "legacy" else 1.4)  # IT share of total
+        sd_ar = np.sqrt(a * V) * scale / it_share
+        sd_w = np.sqrt((1 - a) * V) * scale / it_share
+        tau_ar = -0.5 / np.log(phi)
+        trial = replace(p, noise_sd=float(sd_ar), white_sd=float(sd_w), noise_tau_h=float(tau_ar))
+        m, _ = model_metrics(trial, year, daily_t, weather)
+        for k in eff:
+            if np.isfinite(m[k]) and m[k] > 0 and np.isfinite(target[k]):
+                eff[k] *= target[k] / m[k]
+    return trial
+
+
+# ── Legacy (April 2025) model for the baseline ─────────────────────────────
+
+def legacy_total(year: int, weather) -> pd.Series:
+    import importlib.util
+    spec = importlib.util.spec_from_file_location(
+        "legacy_v2", Path(__file__).parents[1] / "legacy" / "DC_energy_modelling_v2.py")
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    temp = weather.at_timestep(0.5)["temperature_2m"].to_numpy()
+    dc = mod.DataCenterModel(it_capacity_kw=500, pue=1.4, base_utilization=0.65)
+    df = dc.generate_full_profile(temp, "London", year, "ERA5", 0.5)
+    idx = pd.date_range(f"{year}-01-01", periods=len(df), freq="30min", tz="UTC")
+    return pd.Series(df["total_load_kw"].to_numpy(), index=idx)
 
 
 # ── Main ───────────────────────────────────────────────────────────────────
 
+def summarise(sites: pd.DataFrame) -> pd.DataFrame:
+    rows = {}
+    for label, g in [("All", sites)] + list(sites.groupby("dc_type")):
+        rows[label] = {"n_sites": len(g), **{k: g[k].median() for k in SCALARS},
+                       **{f"{k}_p25": g[k].quantile(.25) for k in SCALARS},
+                       **{f"{k}_p75": g[k].quantile(.75) for k in SCALARS}}
+    return pd.DataFrame(rows).T
+
+
+def target_for(sites, curves, label):
+    g = sites[sites["dc_type"] == label]
+    t = {k: g[k].median() for k in SCALARS}
+    # shape targets from the median *curve* (the median of per-site Fourier
+    # coefficients is not the Fourier series of the median curve: phases differ)
+    prof = np.nanmedian([curves[n]["_profile"] for n in g["site"]], axis=0)
+    t["a1"], t["b1"], t["a2"], t["b2"] = fourier2(prof)
+    t["_dow"] = np.nanmedian([curves[n]["_dow"] for n in g["site"]], axis=0)
+    t["_dow"] = t["_dow"] / t["_dow"].mean()
+    return t
+
+
+def score(model: dict, sites: pd.DataFrame, curves: dict, label: str) -> dict:
+    g = sites[sites["dc_type"] == label]
+    names = g["site"]
+    prof = np.nanmedian([curves[n]["_profile"] for n in names], axis=0)
+    dow = np.nanmedian([curves[n]["_dow"] for n in names], axis=0)
+    mon = np.nanmedian([curves[n]["_month"] for n in names], axis=0)
+    # timing and size of the daily cycle from the first harmonic of the median
+    # curve: robust where the top is a plateau (the hour of the maximum is not)
+    def h1(p):
+        f = fourier2(p)
+        return (np.degrees(np.arctan2(f[1], f[0])) / 15.0) % 24.0, float(np.hypot(f[0], f[1]))
+    ph_d, amp_d = h1(prof)
+    ph_m, amp_m = h1(model["_profile"])
+    out = {"h1_phase_data": ph_d, "h1_phase_model": ph_m,
+           "h1_amp_data": amp_d, "h1_amp_model": amp_m,
+           "r_daily": float(np.corrcoef(prof, model["_profile"])[0, 1]),
+           "r_dow": float(np.corrcoef(dow, model["_dow"])[0, 1]),
+           "r_month": float(np.corrcoef(mon, model["_month"])[0, 1]),
+           "rmse_daily_pct": float(np.sqrt(np.nanmean((prof - model["_profile"]) ** 2)) * 100)}
+    # where does the model fall in the distribution of sites (percentile), per metric
+    for k in ("daily_amp_rel", "weekend_ratio", "resid_sd", "step_sd", "tau_h", "slope_above"):
+        v = g[k].dropna()
+        out[f"pct_{k}"] = float((v < model[k]).mean() * 100) if len(v) else np.nan
+        out[f"err_{k}"] = float((model[k] - v.median()) / abs(v.median())) * 100 if len(v) else np.nan
+    return out
+
+
 def main(argv=None):
-    ap = argparse.ArgumentParser(description=__doc__.split("\n")[1])
-    ap.add_argument("--data", default=None, help="UKPN parquet/csv (default: data/raw/ukpn/*)")
-    ap.add_argument("--year", type=int, default=2024)
+    ap = argparse.ArgumentParser(description="UKPN demand validation and calibration")
+    ap.add_argument("--data", default=None)
+    ap.add_argument("--calib-year", type=int, default=2024)
+    ap.add_argument("--test-year", type=int, default=2025)
     ap.add_argument("--out", default=str(OUT))
     a = ap.parse_args(argv)
     out = Path(a.out)
     out.mkdir(parents=True, exist_ok=True)
 
     raw = load_ukpn(a.data)
+    years = sorted(set(raw["utc"].dt.year))
+    full_years = [y for y in years if y < max(years)] or years
+    daily_t = daily_temperature([y for y in full_years if y in (a.calib_year, a.test_year)])
     print(f"Loaded {len(raw):,} rows, {raw['site'].nunique()} sites, "
           f"{raw['utc'].min():%Y-%m-%d} to {raw['utc'].max():%Y-%m-%d}")
-    d, log = clean(raw, a.year)
-    log.to_csv(out / f"ukpn_cleaning_log_{a.year}.csv", index=False, float_format="%.4f")
-    kept = log[log["kept"]]
-    print(f"{a.year}: kept {len(kept)} of {len(log)} sites "
-          f"({(kept['dc_type'] == 'Enterprise').sum()} enterprise, "
-          f"{(kept['dc_type'] == 'Co-located').sum()} co-located); "
-          f"zeros removed {log['zeros'].sum():,}, spikes removed {log['spikes'].sum():,}")
 
-    sites, curves = site_table(d)
-    sites.to_csv(out / f"ukpn_site_metrics_{a.year}.csv", index=False, float_format="%.4f")
+    data = {}
+    for y in (a.calib_year, a.test_year):
+        sites, curves, log = site_metrics(raw, y, daily_t)
+        log.to_csv(out / f"ukpn_cleaning_log_{y}.csv", index=False, float_format="%.4f")
+        sites.to_csv(out / f"ukpn_site_metrics_{y}.csv", index=False, float_format="%.5f")
+        summarise(sites).to_csv(out / f"ukpn_summary_{y}.csv", float_format="%.5f")
+        data[y] = (sites, curves)
+        kept = log[log["kept"]]
+        print(f"{y}: kept {len(kept)}/{len(log)} sites ({(kept['dc_type'] == 'Enterprise').sum()} "
+              f"enterprise, {(kept['dc_type'] == 'Co-located').sum()} co-located); zeros removed "
+              f"{log['zeros'].sum():,}; spikes removed {log['spikes'].sum():,}")
 
-    def q(g):
-        return pd.Series({f"{k}_{s}": g[k].quantile(p) for k in SCALARS
-                          for s, p in (("p25", .25), ("median", .5), ("p75", .75))})
-    summary = pd.concat({"All": q(sites),
-                         **{t: q(g) for t, g in sites.groupby("dc_type")}}, axis=1).T
-    summary.insert(0, "n_sites", [len(sites)] + [len(g) for _, g in sites.groupby("dc_type")])
+    sites_c, curves_c = data[a.calib_year]
+    calibrated, weather = {}, {}
+    for y in (a.calib_year, a.test_year):
+        _, weather[y] = model_metrics(DCParams(), y, daily_t)
+    for label, preset in TYPES.items():
+        tgt = target_for(sites_c, curves_c, label)
+        calibrated[preset] = calibrate(tgt, replace(PRE_UKPN[preset], cooling_t_base_c=T_HINGE,
+                                       cooling_slope_below=0.0, temp_factor_min=0.5,
+                                       temp_factor_max=2.0), a.calib_year, daily_t,
+                                       weather[a.calib_year])
+        print(f"calibrated {preset}")
 
-    # model before and after calibration
-    weather = None
-    rows = {}
-    curves_model = {}
-    presets = {"Enterprise": "enterprise", "Co-located": "colocation"}
-    calibrated = {}
-    for label, preset in presets.items():
-        base = DCParams(dc_type=preset)
-        m0, weather = model_metrics(base, a.year, weather)
-        curves_model[f"DCEM {preset} (default)"] = m0
-        rows[f"DCEM {preset} (default)"] = {k: m0[k] for k in SCALARS}
-        if label in sites["dc_type"].values:
+    rows, scores, model_curves = [], [], {}
+    for y in (a.calib_year, a.test_year):
+        sites, curves = data[y]
+        split = "calibration" if y == a.calib_year else "test (out-of-sample)"
+        variants = {"April 2025 model": ("legacy", None),
+                    "v0.1 pre-UKPN": ("default", None),
+                    "v0.1 calibrated": ("calibrated", None)}
+        for label, preset in TYPES.items():
+            for vname, (kind, _) in variants.items():
+                if kind == "legacy":
+                    m, _ = model_metrics(None, y, daily_t, total=legacy_total(y, weather[y]))
+                elif kind == "default":
+                    m, _ = model_metrics(PRE_UKPN[preset], y, daily_t, weather[y])
+                else:
+                    m, _ = model_metrics(calibrated[preset], y, daily_t, weather[y])
+                sc = score(m, sites, curves, label)
+                scores.append({"year": y, "split": split, "type": label, "model": vname, **sc})
+                rows.append({"year": y, "type": label, "source": vname,
+                             **{k: m.get(k) for k in SCALARS}})
+                model_curves[(y, label, vname)] = m
             g = sites[sites["dc_type"] == label]
-            target = {k: g[k].median() for k in SCALARS}
-            pc = calibrate(target, base, a.year, weather)
-            m1, _ = model_metrics(pc, a.year, weather)
-            curves_model[f"DCEM {preset} (calibrated)"] = m1
-            rows[f"DCEM {preset} (calibrated)"] = {k: m1[k] for k in SCALARS}
-            calibrated[preset] = {k: round(float(getattr(pc, k)), 4) for k in
-                                  ("daily_amplitude", "peak_hour", "weekend_drop",
-                                   "noise_sd", "noise_tau_h")}
-    model_tab = pd.DataFrame(rows).T
-    model_tab.insert(0, "n_sites", np.nan)
-    med = summary[[c for c in summary.columns if c.endswith("_median")]].rename(
-        columns=lambda c: c[:-7])
-    med.insert(0, "n_sites", summary["n_sites"])
-    comparison = pd.concat([med.rename(index=lambda i: f"UKPN {i} (median site)"), model_tab])
-    comparison.to_csv(out / f"ukpn_vs_dcem_{a.year}.csv", float_format="%.4f")
-    summary.to_csv(out / f"ukpn_summary_{a.year}.csv", float_format="%.4f")
+            rows.append({"year": y, "type": label, "source": f"UKPN median (n={len(g)})",
+                         **{k: g[k].median() for k in SCALARS}})
 
-    # shape correlations of the mean curves
-    def mean_curve(kind, label=None):
-        names = sites["site"] if label is None else sites.loc[sites["dc_type"] == label, "site"]
-        return np.nanmean([curves[n][kind] for n in names], axis=0)
-    corr = {}
-    for name, m in curves_model.items():
-        label = "Enterprise" if "enterprise" in name else "Co-located"
-        corr[name] = {f"r_{k[1:]}": float(np.corrcoef(mean_curve(k, label), m[k])[0, 1])
-                      for k in ("_profile", "_dow", "_month")}
-    pd.DataFrame(corr).T.to_csv(out / f"ukpn_shape_correlation_{a.year}.csv", float_format="%.3f")
+    comp = pd.DataFrame(rows)
+    comp.to_csv(out / "ukpn_metrics_comparison.csv", index=False, float_format="%.5f")
+    sc = pd.DataFrame(scores)
+    sc.to_csv(out / "ukpn_scores.csv", index=False, float_format="%.4f")
 
+    presets_json = {}
+    for preset, p in calibrated.items():
+        presets_json[preset] = {
+            "daily_fourier": [round(v, 5) for v in p.daily_fourier],
+            "dow_profile": [round(v, 5) for v in p.dow_profile],
+            "noise_sd": round(p.noise_sd, 5), "noise_tau_h": round(p.noise_tau_h, 3),
+            "white_sd": round(p.white_sd, 5),
+            "cooling_slope_above": round(p.cooling_slope_above, 5),
+            "cooling_t_base_c": p.cooling_t_base_c,
+        }
     with open(out / "ukpn_calibrated_presets.json", "w") as f:
-        json.dump({"year": a.year, "source": "UKPN Data Centre Demand Profiles (CC BY 4.0)",
-                   "sites_used": int(len(sites)), "presets": calibrated}, f, indent=2)
+        json.dump({"calibration_year": a.calib_year, "test_year": a.test_year,
+                   "source": "UKPN Data Centre Demand Profiles (CC BY 4.0)",
+                   "n_sites": {k: int((sites_c["dc_type"] == k).sum()) for k in TYPES},
+                   "presets": presets_json}, f, indent=2)
 
-    pd.set_option("display.width", 200)
-    show = ["n_sites", "peak_hour_utc", "daily_amp_rel", "weekend_ratio", "resid_sd_rel",
-            "step_sd_rel", "tau_h", "winter_summer_ratio"]
-    print("\n", comparison[show].round(3).to_string())
-    print("\nShape correlation of mean curves (r):\n", pd.DataFrame(corr).T.round(3).to_string())
-    print("\nCalibrated presets:", json.dumps(calibrated, indent=1))
-    plot(sites, curves, curves_model, a.year, out / f"ukpn_vs_dcem_{a.year}.png")
+    pd.set_option("display.width", 220)
+    show = ["year", "type", "source", "peak_hour_utc", "daily_amp_rel", "weekend_ratio", "resid_sd",
+            "step_sd", "tau_h", "slope_above", "summer_winter"]
+    print("\n", comp[show].round(4).to_string(index=False))
+    print("\n", sc[["year", "split", "type", "model", "h1_phase_data", "h1_phase_model",
+                    "h1_amp_data", "h1_amp_model", "r_daily", "r_dow", "r_month",
+                    "rmse_daily_pct"]].round(3).to_string(index=False))
+    print("\n", sc[["year", "type", "model", "err_resid_sd", "err_step_sd", "err_tau_h",
+                    "err_slope_above"]].round(1).to_string(index=False))
+    print("\nCalibrated presets:", json.dumps(presets_json, indent=1))
+    plot(data, model_curves, a, out / f"ukpn_validation_{a.calib_year}_{a.test_year}.png")
     print(f"\nResults written to {out}")
 
 
-def plot(sites, curves, curves_model, year, path):
+def plot(data, model_curves, a, path):
     import matplotlib
     matplotlib.use("Agg")
     import matplotlib.pyplot as plt
-    fig, ax = plt.subplots(2, 2, figsize=(12, 8), constrained_layout=True)
-    x = np.arange(HH) / 2
-    for label, colour in (("Enterprise", "C0"), ("Co-located", "C1")):
+    y = a.test_year
+    sites, curves = data[y]
+    fig, ax = plt.subplots(2, 3, figsize=(16, 8.5), constrained_layout=True)
+    fig.suptitle(f"DCEM vs UKPN, test year {y} (model calibrated on {a.calib_year})", fontsize=12)
+    x = np.arange(HH) / 2 + 0.25
+    styles = {"April 2025 model": dict(color="grey", ls=":"),
+              "v0.1 pre-UKPN": dict(color="k", ls="--", lw=1),
+              "v0.1 calibrated": dict(color="C3", lw=2)}
+    for col, label in enumerate(TYPES):
         names = sites.loc[sites["dc_type"] == label, "site"]
-        if not len(names):
-            continue
         P = np.array([curves[n]["_profile"] for n in names])
-        ax[0, 0].fill_between(x, np.nanpercentile(P, 25, 0), np.nanpercentile(P, 75, 0),
-                              color=colour, alpha=0.15)
-        ax[0, 0].plot(x, np.nanmedian(P, 0), colour, lw=2, label=f"UKPN {label} median (n={len(names)})")
         D = np.array([curves[n]["_dow"] for n in names])
-        ax[0, 1].plot(range(7), np.nanmedian(D, 0), colour, lw=2, marker="o", label=f"UKPN {label}")
-        M = np.array([curves[n]["_month"] for n in names])
-        ax[1, 0].plot(range(1, 13), np.nanmedian(M, 0), colour, lw=2, marker="o", label=f"UKPN {label}")
-    for name, m in curves_model.items():
-        if "calibrated" not in name:
-            continue
-        colour = "C0" if "enterprise" in name else "C1"
-        ax[0, 0].plot(x, m["_profile"], colour, ls="--", label=name)
-        ax[0, 1].plot(range(7), m["_dow"], colour, ls="--", marker="s", label=name)
-        ax[1, 0].plot(range(1, 13), m["_month"], colour, ls="--", marker="s", label=name)
-    ax[0, 0].set(xlabel="Hour (UTC)", ylabel="Load / annual mean", title=f"Weekday daily profile, {year}")
-    ax[0, 1].set(xticks=range(7), xticklabels=["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"],
-                 ylabel="Load / annual mean", title="Day of week")
-    ax[1, 0].set(xticks=range(1, 13), xlabel="Month", ylabel="Load / annual mean",
-                 title="Monthly (whole-site load: includes cooling)")
-    a = ax[1, 1]
-    for label, colour in (("Enterprise", "C0"), ("Co-located", "C1")):
-        v = sites.loc[sites["dc_type"] == label, "resid_sd_rel"]
-        if len(v):
-            a.hist(v, bins=20, alpha=0.5, color=colour, label=f"UKPN {label}")
-    for name, m in curves_model.items():
-        if "calibrated" in name:
-            a.axvline(m["resid_sd_rel"], color="C0" if "enterprise" in name else "C1", ls="--", label=name)
-    a.set(xlabel="Residual sd (after removing mean week) / mean", ylabel="Sites",
-          title="Variability around the mean week")
+        a0 = ax[0, col]
+        a0.fill_between(x, np.nanpercentile(P, 25, 0), np.nanpercentile(P, 75, 0), color="C0", alpha=0.2,
+                        label="UKPN 25-75 %")
+        a0.plot(x, np.nanmedian(P, 0), "C0", lw=2.5, label=f"UKPN median (n={len(names)})")
+        a1 = ax[1, col]
+        a1.fill_between(range(7), np.nanpercentile(D, 25, 0), np.nanpercentile(D, 75, 0), color="C0",
+                        alpha=0.2)
+        a1.plot(range(7), np.nanmedian(D, 0), "C0", lw=2.5, marker="o", label="UKPN median")
+        for v, st in styles.items():
+            m = model_curves[(y, label, v)]
+            a0.plot(x, m["_profile"], label=v, **st)
+            a1.plot(range(7), m["_dow"], marker="s", ms=4, label=v, **st)
+        a0.set(title=f"{label}: weekday daily profile", xlabel="Hour (UTC)", ylabel="Load / mean", xlim=(0, 24))
+        a1.set(title=f"{label}: day of week", xticks=range(7),
+               xticklabels=["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"], ylabel="Load / mean")
+    # seasonal (detrended) + temperature response
+    a2 = ax[0, 2]
+    M = np.array([curves[n]["_month"] for n in sites["site"]])
+    a2.fill_between(range(1, 13), np.nanpercentile(M, 25, 0), np.nanpercentile(M, 75, 0), color="C0", alpha=0.2)
+    a2.plot(range(1, 13), np.nanmedian(M, 0), "C0", lw=2.5, marker="o", label="UKPN median (detrended)")
+    for v, st in styles.items():
+        m = model_curves[(y, "Co-located", v)]
+        a2.plot(range(1, 13), m["_month"], marker="s", ms=4, label=f"{v} (co-located)", **st)
+    a2.set(title="Monthly whole-site load", xticks=range(1, 13), xlabel="Month", ylabel="Load / mean")
+    a3 = ax[1, 2]
+    for label, c in (("Enterprise", "C0"), ("Co-located", "C1")):
+        v = sites.loc[sites["dc_type"] == label, "resid_sd"]
+        a3.hist(v, bins=np.linspace(0, 0.2, 41), alpha=0.5, color=c, label=f"UKPN {label}")
+        m = model_curves[(y, label, "v0.1 calibrated")]
+        a3.axvline(m["resid_sd"], color=c, lw=2, label=f"calibrated {label}")
+        m0 = model_curves[(y, label, "April 2025 model")]
+        a3.axvline(m0["resid_sd"], color=c, ls=":", label=f"April model {label}")
+    a3.set(title="Short-term variability (residual sd / mean)", xlabel="sd", ylabel="Sites")
     for axx in ax.flat:
         axx.grid(alpha=0.3)
         axx.legend(fontsize=7)

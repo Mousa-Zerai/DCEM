@@ -207,8 +207,8 @@ marimo/_lsp/
 __marimo__/
 
 # DCEM outputs and local data
-dcem_results/
-results/
+/dcem_results/
+/results/
 data/raw/
 *.xlsx
 .DS_Store

@@ -20,6 +20,14 @@ into the installable `dcem` package.
 - Unit tests and CI on macOS, Windows and Linux.
 - Validation folder; ERA5 checked against 8 Met Office stations in Scotland.
 
+### Calibrated against UKPN (96 sites), tested out of sample
+- Two-harmonic daily shape and Monday–Sunday profile; AR(1) + white noise; free-cooling
+  threshold in the cooling response (flat below 12 °C, +3 %/°C of cooling power above).
+  Calibrated on 2024, tested on 2025: daily-profile RMSE 6.1 % → 0.34 % (co-located) and
+  5.8 % → 0.71 % (enterprise) versus the April 2025 model; see `validation/README.md`.
+- Default workload type is now `colocation` (78 of 96 UKPN sites).
+- Reference PUE is defined in free-cooling conditions (outdoor T ≤ 12 °C).
+
 ### Changed
 - **PUE**: three modes. `reference` (default): input PUE applies at 15 °C and mean load,
   climate moves the annual PUE. `annual`: annual energy-weighted PUE equals the input.

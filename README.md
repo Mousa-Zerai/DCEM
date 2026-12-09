@@ -18,8 +18,9 @@ Developed as part of Virtual Heat Plant research at the University of Edinburgh.
   Past years use observed weather; the current year is completed with climatology; future
   years use a re-dated real year with an optional warming offset.
 - **Hourly or half-hourly** (GB settlement periods), full calendar years incl. leap years.
-- **Electricity**: IT load with daily, weekly and stochastic variation (workload presets),
-  temperature-dependent cooling, fixed infrastructure, instantaneous and annual PUE.
+- **Electricity**: IT load with daily, weekly and stochastic variation calibrated to UK metered
+  data (UKPN, 82 data centres) for colocation and enterprise sites,
+  cooling with a free-cooling threshold, fixed infrastructure, instantaneous and annual PUE.
 - **Heat**: waste heat, recoverable heat and its temperature, optional heat-pump upgrade to
   district-heating temperature with its electricity use.
 - **Outputs**: CSV, Excel, JSON metadata, figures; summary tables across many locations.
@@ -59,6 +60,7 @@ pip install -e ".[dev]"
 
 ```bash
 dcem run "East Lothian" --year 2024 --timestep 0.5 --it-capacity 500 --pue 1.4 --plots --excel
+dcem run "Edinburgh" --dc-type enterprise --year 2024
 dcem run --lat 55.969 --lon -2.965 --name "Cockenzie" --year 2024 --hp-supply-temp 70
 dcem run "Stockholm" --year 2023
 dcem group ESES --year 2024 --timestep 0.5 --out results/eses
@@ -86,14 +88,16 @@ table = summary_table(simulate_group("ESES", 2024, 0.5))
 At each time step (UTC):
 
 1. **IT utilisation**
-   `u(t) = u0·(1 − w·weekend) + A·cos(2π(h − h_peak)/24) + ε(t)`, clipped to `[u_min, u_max]`,
-   where `h` is local solar time, `w` the weekend reduction, `ε` an AR(1) process.
+   `u(t) = u0 · D(day) · (1 + S(h)) + x(t) + e(t)`, clipped to `[u_min, u_max]`, where
+   `h` is local mean solar time, `S(h) = a1 cos ωh + b1 sin ωh + a2 cos 2ωh + b2 sin 2ωh`
+   (ω = 2π/24), `D` the Monday–Sunday multipliers, `x` an AR(1) drift and `e` white noise.
 2. **IT power** `P_IT = C·(idle + (1 − idle)·u)` (default `idle = 0`).
-3. **Cooling** `P_cool = k·P_IT·f(T)`, `f(T) = clip(1 + 0.02(T − 15), 0.7, 1.5)`.
-4. **Infrastructure** constant, `P_inf = s·(PUE − 1)·C`.
+3. **Cooling** `P_cool = k·P_IT·f(T)` with a free-cooling threshold:
+   `f(T) = 1 + s·max(T − T_b, 0)`, `T_b = 12 °C`, `s = 0.03 /°C`.
+4. **Infrastructure** constant, `P_inf = 0.2·(PUE − 1)·C`.
 5. **PUE** `PUE(t) = (P_IT + P_cool + P_inf)/P_IT`; `k` is set by `pue_mode`:
-   - `reference` (default): the PUE you enter holds at 15 °C and mean load; climate moves
-     the annual value, so locations can be compared;
+   - `reference` (default): the PUE you enter holds in free cooling (T ≤ 12 °C) at mean load;
+     warmer climates have a higher annual PUE;
    - `annual`: the annual energy-weighted PUE equals the input (when a site's measured PUE
      is known);
    - `legacy`: the original equations.
@@ -101,6 +105,10 @@ At each time step (UTC):
    at ~30 °C (air), ~45 °C (liquid) or ~50 °C (immersion).
 7. **Heat pump (optional)** `COP = η·T_sup/(T_sup − T_src)` (K, η = 0.5),
    `P_hp = Q_r/(COP − 1)`, delivered heat `Q_r + P_hp`.
+
+The daily shape, weekly profile, noise and cooling response of the `colocation` and
+`enterprise` presets are calibrated to UK Power Networks metered data (2024) and tested on
+2025 (see Validation).
 
 All parameters are in `dcem.DCParams`; workload presets in `dcem.DC_TYPES`.
 
@@ -120,10 +128,15 @@ Multiply kW by the step length (h) for kWh.
 
 ## Validation
 
-See [`validation/`](validation/README.md). ERA5 temperature against 8 Met Office stations
-in Scotland (2015–2024): monthly mean bias +0.43 °C, RMSE 0.78 °C, r = 0.988. Demand
-shape is validated against UK Power Networks data-centre profiles; cooling and heat against
-the NREL ESIF data centre (in progress).
+See [`validation/`](validation/README.md).
+
+- **Weather input**: ERA5 vs 8 Met Office stations in Scotland (2015–2024), monthly mean
+  bias +0.43 °C, RMSE 0.78 °C, r = 0.988.
+- **Electricity demand**: UK Power Networks metered data from 82–83 data centres. Calibrated
+  on 2024, tested on 2025: whole-site daily profile within 0.34 % RMSE (co-located) and
+  0.71 % (enterprise); day-of-week r = 0.90–0.96; seasonal r = 0.86–0.93; short-term
+  variability within 8–21 %.
+- **Cooling and heat**: NREL ESIF data centre (in progress).
 
 ## Tests
 

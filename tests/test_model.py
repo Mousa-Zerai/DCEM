@@ -53,14 +53,45 @@ def test_annual_mode_hits_target(pue):
 
 
 def test_reference_mode_responds_to_climate():
-    p = DCParams(pue=1.4)
+    p = DCParams(pue=1.4)                       # free-cooling threshold 12 °C
     idx = year_index(2023, 1)
-    cold, _ = simulate_profile(idx, np.full(len(idx), 5.0), p)
-    ref, _ = simulate_profile(idx, np.full(len(idx), 15.0), p)
+    cold, _ = simulate_profile(idx, np.full(len(idx), 2.0), p)
+    ref, _ = simulate_profile(idx, np.full(len(idx), 12.0), p)
     hot, _ = simulate_profile(idx, np.full(len(idx), 25.0), p)
     pue = lambda d: d["total_load_kw"].sum() / d["it_load_kw"].sum()  # noqa: E731
     assert pue(ref) == pytest.approx(1.4, abs=1e-9)
-    assert pue(cold) < pue(ref) < pue(hot)
+    assert pue(cold) == pytest.approx(1.4, abs=1e-9)      # flat in free cooling
+    assert pue(hot) > pue(ref)
+
+
+def test_cooling_hinge():
+    from dcem.model import temperature_factor
+    p = DCParams(cooling_t_base_c=12, cooling_slope_above=0.03, cooling_slope_below=0.0).resolved()
+    f = temperature_factor(np.array([-5.0, 12.0, 22.0]), p)
+    np.testing.assert_allclose(f, [1.0, 1.0, 1.3])
+
+
+def test_two_harmonic_shape_and_dow_profile():
+    four = (-0.02, -0.015, 0.004, 0.0)
+    dow = (0.995, 1.005, 1.005, 1.004, 1.003, 0.99, 0.99)
+    p = DCParams(daily_fourier=four, dow_profile=dow, noise_sd=0.0, white_sd=0.0)
+    idx = year_index(2023, 0.5)
+    df, _ = simulate_profile(idx, np.full(len(idx), 10.0), p)
+    h = (np.arange(48) + 0.5) / 2
+    w = 2 * np.pi * h / 24
+    expect = 1 + four[0] * np.cos(w) + four[1] * np.sin(w) + four[2] * np.cos(2 * w)
+    mon = df[df["datetime"].dt.day_of_week == 0]
+    prof = mon.groupby(mon["datetime"].dt.hour * 2 + mon["datetime"].dt.minute // 30)["utilisation"].mean()
+    np.testing.assert_allclose(prof.to_numpy(), 0.65 * 0.995 * expect, rtol=1e-9)
+    r = p.resolved()
+    assert r.weekend_drop == pytest.approx(1 - 0.99 / np.mean(dow[:5]))
+
+
+def test_white_noise_adds_step_variance():
+    idx = year_index(2023, 0.5)
+    a, _ = simulate_profile(idx, np.full(len(idx), 10.0), DCParams(noise_sd=0.01, white_sd=0.0))
+    b, _ = simulate_profile(idx, np.full(len(idx), 10.0), DCParams(noise_sd=0.01, white_sd=0.01))
+    assert b["utilisation"].diff().std() > 2 * a["utilisation"].diff().std()
 
 
 def test_legacy_mode_matches_original_equations():
@@ -89,7 +120,7 @@ def test_energy_scales_with_capacity():
 # ── IT load shape ─────────────────────────────────────────────────────────
 
 def test_daily_peak_hour():
-    p = DCParams(noise_sd=0.0, weekend_drop=0.0, peak_hour=14.0)
+    p = DCParams(noise_sd=0.0, white_sd=0.0, weekend_drop=0.0, peak_hour=14.0)
     idx = year_index(2023, 0.5)
     df, _ = simulate_profile(idx, np.full(len(idx), 15.0), p, longitude=0.0)
     by_hour = df.groupby(df["datetime"].dt.hour + df["datetime"].dt.minute / 60)["it_load_kw"].mean()
@@ -97,7 +128,7 @@ def test_daily_peak_hour():
 
 
 def test_weekend_is_lower_on_saturday_and_sunday():
-    p = DCParams(noise_sd=0.0, daily_amplitude=0.0, weekend_drop=0.05)
+    p = DCParams(noise_sd=0.0, white_sd=0.0, daily_amplitude=0.0, weekend_drop=0.05)
     idx = year_index(2024, 1)
     df, _ = simulate_profile(idx, np.full(len(idx), 15.0), p)
     dow = df.groupby(df["datetime"].dt.day_of_week)["utilisation"].mean()
@@ -107,7 +138,7 @@ def test_weekend_is_lower_on_saturday_and_sunday():
 
 
 def test_no_seasonal_term_by_default():
-    p = DCParams(noise_sd=0.0)
+    p = DCParams(noise_sd=0.0, white_sd=0.0)
     idx = year_index(2023, 1)
     df, _ = simulate_profile(idx, np.full(len(idx), 15.0), p)
     m = df.groupby(df["datetime"].dt.month)["utilisation"].mean()

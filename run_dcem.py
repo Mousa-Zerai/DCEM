@@ -27,7 +27,7 @@ CONFIG = {
     "pue": 1.4,                  # PUE at 15 °C outdoor and mean load (pue_mode="reference")
     "pue_mode": "reference",     # "reference" | "annual" (input = this site's annual PUE) | "legacy"
     "base_utilization": 0.65,    # mean IT load as fraction of IT capacity
-    "dc_type": "enterprise",     # enterprise | colocation | cloud | ai_training | hpc
+    "dc_type": "colocation",     # colocation | enterprise (both UKPN-calibrated) | cloud | ai_training | hpc
     "cooling_tech": "air",       # air (~30 °C heat) | liquid (~45 °C) | immersion (~50 °C)
     "recovery_fraction": 0.40,   # share of waste heat captured for reuse
     "hp_supply_temp_c": None,    # e.g. 70 to add a heat pump to network temperature

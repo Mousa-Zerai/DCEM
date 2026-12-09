@@ -12,29 +12,30 @@ step length in hours to get kWh.
 
 Notes on choices that differ from the 2024/25 script (``legacy/``)
 ------------------------------------------------------------------
-* Daily cycle uses an explicit ``peak_hour`` in local mean solar time
-  (UTC + longitude/15), instead of a phase constant. The 2025 UKPN validation
-  found a 14:00 peak for UK data centres, which is the default.
-* Weekly cycle uses the real day of the week (weekend reduction), not a
-  168-hour sine that started on 1 January.
+* Daily cycle: two harmonics in local mean solar time (UTC + longitude/15),
+  fitted to UKPN data (R^2 0.99 vs 0.95 for one cosine); a single cosine set by
+  ``daily_amplitude``/``peak_hour`` is still available.
+* Weekly cycle: Monday-Sunday multipliers from the real day of the week
+  (UKPN: Monday slightly below mid-week, weekend lower), not a 168-hour sine.
+* Cooling responds to temperature only above a free-cooling threshold T_b
+  (UKPN whole-site load is flat below ~12 °C daily mean and rises above it).
 * No seasonal term on IT load by default. UKPN data are whole-site meter
   readings (IT + cooling + infrastructure); their winter/summer difference is
   not evidence of seasonal IT demand, and the cooling physics already makes the
   total load seasonal. ``seasonal_amplitude`` is kept as an option (default 0).
-* Stochastic variation is an AR(1) process with a stationary standard deviation
-  and a correlation time, so that step-to-step changes and slower drifts can be
-  matched to metered data at any time step. Independent white noise cannot do
-  both.
+* Stochastic variation = AR(1) drift (sd, correlation time) + white noise, so
+  that half-hour step changes and multi-hour drifts can both be matched to
+  metered data. A single process cannot do both (UKPN).
 * PUE input, three modes:
-    - ``'reference'`` (default): the PUE you enter is the facility's PUE at the
-      reference outdoor temperature (``t_ref_c``, 15 °C) and mean utilisation.
+    - ``'reference'`` (default): the PUE you enter is the facility's PUE in
+      free-cooling conditions (outdoor T <= T_b) at mean utilisation.
       Climate then moves the annual PUE up or down, so sites can be compared.
     - ``'annual'``: the cooling coefficient is calibrated so that the
       energy-weighted annual PUE (The Green Grid / ISO/IEC 30134-2) for this
       site and year equals the input. Use it when a site's measured annual PUE
       is known. Climate then changes the *timing* of cooling, not the total.
-    - ``'legacy'``: the original equations (cooling 0.8(PUE-1)·IT·f(T),
-      infrastructure 8 % of IT capacity × PUE).
+    - ``'legacy'``: the original equations (cooling 0.8(PUE-1)·IT·f(T) with
+      f = clip(1 + 0.02(T - 15), 0.7, 1.5), infrastructure 8 % of IT capacity × PUE).
 """
 
 from __future__ import annotations
@@ -51,21 +52,33 @@ import pandas as pd
 # chosen from the literature and the UKPN validation (enterprise); they are
 # meant to be checked against data for each type (see validation/).
 DC_TYPES: dict[str, dict] = {
-    "enterprise": dict(daily_amplitude=0.07, peak_hour=14.0, weekend_drop=0.035,
-                       noise_sd=0.015, noise_tau_h=11.0,
-                       description="Corporate/enterprise: business-hours peak, "
-                                   "weekend dip. Calibrated to UKPN 2024."),
-    "colocation": dict(daily_amplitude=0.03, peak_hour=14.0, weekend_drop=0.01,
-                       noise_sd=0.010, noise_tau_h=24.0,
-                       description="Multi-tenant colocation: flatter aggregate load."),
+    # daily_fourier: (a1, b1, a2, b2), relative to base utilisation, hour h in
+    # local mean solar time: S(h) = a1 cos(wh) + b1 sin(wh) + a2 cos(2wh) + b2 sin(2wh),
+    # w = 2*pi/24. dow_profile: Monday..Sunday multipliers.
+    # enterprise and colocation: calibrated to UKPN 2024 and tested on 2025
+    # (validation/validate_demand_ukpn.py). cloud, ai_training, hpc: literature-based
+    # starting values, not yet validated.
+    "enterprise": dict(daily_amplitude=0.013, peak_hour=13.0, weekend_drop=0.028,
+                       noise_sd=0.04381, noise_tau_h=5.336, white_sd=0.00279,
+                       daily_fourier=(-0.00658, -0.00786, 0.0029, -0.00136),
+                       dow_profile=(1.00491, 1.0095, 1.01154, 1.00638, 1.00574, 0.98211, 0.97982),
+                       description="Corporate/enterprise. Calibrated to UKPN 2024 (16 sites), tested on 2025."),
+    "colocation": dict(daily_amplitude=0.012, peak_hour=13.0, weekend_drop=0.015,
+                       noise_sd=0.02128, noise_tau_h=4.383, white_sd=0.00785,
+                       daily_fourier=(-0.00996, -0.00461, 0.00349, -0.00099),
+                       dow_profile=(1.00181, 1.00591, 1.00538, 1.0039, 1.00262, 0.99103, 0.98936),
+                       description="Multi-tenant colocation. Calibrated to UKPN 2024 (66 sites), tested on 2025."),
     "cloud": dict(daily_amplitude=0.05, peak_hour=15.0, weekend_drop=0.01,
-                  noise_sd=0.010, noise_tau_h=12.0,
+                  noise_sd=0.010, noise_tau_h=12.0, white_sd=0.0,
+                  daily_fourier=None, dow_profile=None,
                   description="Hyperscale/cloud: user-driven daily cycle, small weekly effect."),
     "ai_training": dict(daily_amplitude=0.01, peak_hour=14.0, weekend_drop=0.0,
-                        noise_sd=0.020, noise_tau_h=48.0,
+                        noise_sd=0.020, noise_tau_h=48.0, white_sd=0.0,
+                        daily_fourier=None, dow_profile=None,
                         description="AI training: high, steady utilisation; job-level drifts."),
     "hpc": dict(daily_amplitude=0.02, peak_hour=14.0, weekend_drop=0.0,
-                noise_sd=0.050, noise_tau_h=24.0,
+                noise_sd=0.050, noise_tau_h=24.0, white_sd=0.0,
+                daily_fourier=None, dow_profile=None,
                 description="Academic HPC: queue-driven, more variable."),
 }
 
@@ -85,14 +98,21 @@ class DCParams:
     it_capacity_kw: float = 500.0
     pue: float = 1.4
     base_utilization: float = 0.65
-    dc_type: str = "enterprise"
+    dc_type: str = "colocation"               # most UK sites (UKPN: 78 of 96)
 
     # IT load shape (None = take from dc_type preset)
-    daily_amplitude: Optional[float] = None
+    # Daily cycle: give daily_amplitude/peak_hour (one cosine) to override the
+    # preset's two-harmonic shape, or daily_fourier directly.
+    daily_amplitude: Optional[float] = None    # absolute utilisation amplitude
     peak_hour: Optional[float] = None          # local mean solar time, 0-24
-    weekend_drop: Optional[float] = None       # relative reduction on Sat/Sun
-    noise_sd: Optional[float] = None           # stationary sd of utilisation noise
-    noise_tau_h: Optional[float] = None        # correlation time of noise (h)
+    daily_fourier: Optional[tuple] = None      # (a1, b1, a2, b2), relative to base
+    # Weekly cycle: weekend_drop (Sat/Sun reduced) or a full Mon..Sun profile
+    weekend_drop: Optional[float] = None
+    dow_profile: Optional[tuple] = None
+    # Stochastic variation: AR(1) drift + white noise (utilisation units)
+    noise_sd: Optional[float] = None           # stationary sd of the AR(1) part
+    noise_tau_h: Optional[float] = None        # correlation time of the AR(1) part (h)
+    white_sd: Optional[float] = None           # sd of the uncorrelated part
     seasonal_amplitude: float = 0.0            # off by default (see module notes)
     seasonal_peak_doy: int = 15
     u_min: float = 0.05
@@ -104,10 +124,14 @@ class DCParams:
 
     # Cooling and infrastructure
     pue_mode: str = "reference"                # 'reference' | 'annual' | 'legacy'
-    temp_sensitivity: float = 0.02             # per °C above t_ref
-    t_ref_c: float = 15.0
-    temp_factor_min: float = 0.7
-    temp_factor_max: float = 1.5
+    # Cooling response to outdoor temperature (hourly):
+    #   f(T) = 1 + slope_above*max(T - T_b, 0) + slope_below*min(T - T_b, 0)
+    # Below T_b the plant is in free cooling and cooling power is ~flat (UKPN).
+    cooling_t_base_c: float = 12.0
+    cooling_slope_above: float = 0.030         # per °C above T_b (UKPN 2024)
+    cooling_slope_below: float = 0.0           # per °C below T_b
+    temp_factor_min: float = 0.5
+    temp_factor_max: float = 2.0
     infra_share: float = 0.2                   # share of design overhead that is fixed
 
     # Heat
@@ -127,7 +151,32 @@ class DCParams:
             raise ValueError(f"dc_type must be one of {list(DC_TYPES)}")
         preset = DC_TYPES[self.dc_type]
         p = replace(self)
-        for k in ("daily_amplitude", "peak_hour", "weekend_drop", "noise_sd", "noise_tau_h"):
+        if not 0.0 < p.base_utilization <= 1.0:
+            raise ValueError("base_utilization must be in (0, 1]")
+        # daily shape: explicit fourier > explicit cosine > preset fourier > preset cosine
+        if p.daily_fourier is None:
+            if p.daily_amplitude is None and p.peak_hour is None and preset["daily_fourier"]:
+                p.daily_fourier = tuple(preset["daily_fourier"])
+            else:
+                amp = preset["daily_amplitude"] if p.daily_amplitude is None else p.daily_amplitude
+                pk = preset["peak_hour"] if p.peak_hour is None else p.peak_hour
+                rel = amp / p.base_utilization
+                w = 2 * np.pi * pk / 24.0
+                p.daily_fourier = (rel * np.cos(w), rel * np.sin(w), 0.0, 0.0)
+        a1, b1 = p.daily_fourier[0], p.daily_fourier[1]
+        p.daily_amplitude = float(np.hypot(a1, b1) * p.base_utilization)
+        p.peak_hour = float((np.degrees(np.arctan2(b1, a1)) / 15.0) % 24.0)
+        # weekly shape: explicit profile > explicit weekend_drop > preset profile > preset drop
+        if p.dow_profile is None:
+            if p.weekend_drop is None and preset["dow_profile"]:
+                p.dow_profile = tuple(preset["dow_profile"])
+            else:
+                wd = preset["weekend_drop"] if p.weekend_drop is None else p.weekend_drop
+                p.dow_profile = (1.0,) * 5 + (1.0 - wd,) * 2
+        if len(p.dow_profile) != 7:
+            raise ValueError("dow_profile needs 7 values (Monday..Sunday)")
+        p.weekend_drop = float(1.0 - np.mean(p.dow_profile[5:]) / np.mean(p.dow_profile[:5]))
+        for k in ("noise_sd", "noise_tau_h", "white_sd"):
             if getattr(p, k) is None:
                 setattr(p, k, preset[k])
         if p.source_temp_c is None:
@@ -184,15 +233,18 @@ def utilisation_profile(index: pd.DatetimeIndex, p: DCParams, longitude: float =
     local = index + pd.to_timedelta(longitude / 15.0, unit="h")
     # use the middle of each step for the daily cycle
     hour = (np.asarray(local.hour) + np.asarray(local.minute) / 60.0 + dt_h / 2.0) % 24.0
-    weekend = np.asarray(local.day_of_week) >= 5
 
-    u = np.full(len(index), p.base_utilization, dtype=float)
-    u = u * np.where(weekend, 1.0 - p.weekend_drop, 1.0)
-    u = u + p.daily_amplitude * np.cos(2 * np.pi * (hour - p.peak_hour) / 24.0)
+    dow = np.asarray(local.day_of_week)
+    w = 2 * np.pi * hour / 24.0
+    a1, b1, a2, b2 = p.daily_fourier
+    shape = a1 * np.cos(w) + b1 * np.sin(w) + a2 * np.cos(2 * w) + b2 * np.sin(2 * w)
+    u = p.base_utilization * np.asarray(p.dow_profile)[dow] * (1.0 + shape)
     if p.seasonal_amplitude:
         doy = np.asarray(local.day_of_year)
         u = u + p.seasonal_amplitude * np.cos(2 * np.pi * (doy - p.seasonal_peak_doy) / 365.25)
     u = u + ar1_noise(len(index), p.noise_sd, p.noise_tau_h, dt_h, rng)
+    if p.white_sd:
+        u = u + rng.normal(0.0, p.white_sd, len(index))
     return np.clip(u, p.u_min, p.u_max)
 
 
@@ -201,7 +253,12 @@ def it_power(u: np.ndarray, p: DCParams) -> np.ndarray:
 
 
 def temperature_factor(t_c: np.ndarray, p: DCParams) -> np.ndarray:
-    f = 1.0 + p.temp_sensitivity * (np.asarray(t_c, dtype=float) - p.t_ref_c)
+    """Cooling power multiplier: 1 in free cooling (T <= T_b), rising above."""
+    t = np.asarray(t_c, dtype=float)
+    if p.pue_mode == "legacy":
+        return np.clip(1.0 + 0.02 * (t - 15.0), 0.7, 1.5)
+    d = t - p.cooling_t_base_c
+    f = 1.0 + p.cooling_slope_above * np.maximum(d, 0.0) + p.cooling_slope_below * np.minimum(d, 0.0)
     return np.clip(f, p.temp_factor_min, p.temp_factor_max)
 
 
@@ -216,7 +273,7 @@ def cooling_and_infra(it_kw: np.ndarray, t_c: np.ndarray, p: DCParams):
 
     infra_kw = p.infra_share * (p.pue - 1.0) * p.it_capacity_kw
     if p.pue_mode == "reference":
-        # PUE = target when f(T) = 1 (T = t_ref) at mean IT power
+        # PUE = target when f(T) = 1 (free cooling, T <= T_b) at mean IT power
         it_mean = float(it_kw.mean())
         k = (p.pue - 1.0) - infra_kw / it_mean
         if k < 0:

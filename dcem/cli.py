@@ -23,7 +23,7 @@ def _add_model_args(p: argparse.ArgumentParser) -> None:
     g.add_argument("--pue", type=float, default=1.4,
                    help="PUE at 15 °C and mean load (default 1.4); see --pue-mode")
     g.add_argument("--utilisation", type=float, default=0.65, help="mean IT utilisation 0-1")
-    g.add_argument("--dc-type", choices=list(DC_TYPES), default="enterprise")
+    g.add_argument("--dc-type", choices=list(DC_TYPES), default="colocation")
     g.add_argument("--idle-fraction", type=float, default=0.0,
                    help="server idle power as fraction of peak (0 = linear)")
     g.add_argument("--pue-mode", choices=["reference", "annual", "legacy"], default="reference")
