@@ -1,0 +1,9 @@
+,5%,50%,95%
+total_energy_mwh,5.089e+04,7.641e+04,1.087e+05
+annual_pue,1.226,1.413,1.602
+peak_total_kw,7009,1.034e+04,1.438e+04
+recoverable_heat_mwh,1.701e+04,3.259e+04,5.798e+04
+used_heat_mwh,2.107e+04,3.566e+04,5.195e+04
+recovered_heat_used_fraction,0.6475,0.8074,0.9419
+hp_cop,3.033,3.846,4.741
+hp_electricity_mwh,5089,9246,1.491e+04
