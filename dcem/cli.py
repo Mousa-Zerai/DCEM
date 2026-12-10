@@ -24,6 +24,8 @@ def _add_model_args(p: argparse.ArgumentParser) -> None:
                    help="PUE in free cooling (outdoor <= 12 °C) at mean load (default 1.4); see --pue-mode")
     g.add_argument("--utilisation", type=float, default=0.65, help="mean IT utilisation 0-1")
     g.add_argument("--dc-type", choices=list(DC_TYPES), default="colocation")
+    g.add_argument("--variability", choices=["median", "low", "high"], default="median",
+                   help="site-to-site spread: 25th (low) / 75th (high) percentile UKPN site")
     g.add_argument("--idle-fraction", type=float, default=0.0,
                    help="server idle power as fraction of peak (0 = linear)")
     g.add_argument("--pue-mode", choices=["reference", "annual", "legacy"], default="reference")
@@ -52,7 +54,8 @@ def _add_model_args(p: argparse.ArgumentParser) -> None:
 
 def _params(a) -> DCParams:
     return DCParams(it_capacity_kw=a.it_capacity, pue=a.pue, base_utilization=a.utilisation,
-                    dc_type=a.dc_type, idle_fraction=a.idle_fraction, pue_mode=a.pue_mode,
+                    dc_type=a.dc_type, variability=a.variability, idle_fraction=a.idle_fraction,
+                    pue_mode=a.pue_mode,
                     cooling_tech=a.cooling_tech, recovery_fraction=a.recovery_fraction,
                     hp_supply_temp_c=a.hp_supply_temp,
                     hp_supply_curve=tuple(a.hp_supply_curve) if a.hp_supply_curve else None,

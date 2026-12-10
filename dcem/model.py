@@ -79,6 +79,19 @@ DC_TYPES: dict[str, dict] = {
                 daily_fourier=None, dow_profile=None,
                 description="Academic HPC: queue-driven, more variable."),
 }
+    # Site-to-site spread: the 25th ('low') and 75th ('high') percentile UKPN sites of each
+    # type (2024), from validation/validate_demand_ukpn.py:calibrate_spread. 'median' is the
+    # preset itself. shape_scale multiplies the daily cycle; noise values replace the preset's.
+DC_VARIABILITY: dict[str, dict] = {
+    "enterprise": {
+        "low": {"noise_sd": 0.02227, "noise_tau_h": 3.937, "white_sd": 0.00405, "shape_scale": 0.87},
+        "high": {"noise_sd": 0.06846, "noise_tau_h": 12.87, "white_sd": 0.0279, "shape_scale": 1.657},
+    },
+    "colocation": {
+        "low": {"noise_sd": 0.01463, "noise_tau_h": 1.185, "white_sd": 0.0, "shape_scale": 0.751},
+        "high": {"noise_sd": 0.04348, "noise_tau_h": 10.595, "white_sd": 0.01692, "shape_scale": 1.572},
+    },
+}
 
 COOLING_TECH = {
     # typical temperature at which waste heat is available (°C)
@@ -97,7 +110,9 @@ class DCParams:
     pue: float = 1.4
     base_utilization: float = 0.65
     dc_type: str = "colocation"               # most UK sites (UKPN: 78 of 96)
-
+    # site-to-site spread for calibrated presets: 'median' (default), 'low' or 'high'
+    # = the 25th / 75th percentile UKPN site of the type (variability and daily swing)
+    variability: str = "median"
     # IT load shape (None = take from dc_type preset)
     # Daily cycle: give daily_amplitude/peak_hour (one cosine) to override the
     # preset's two-harmonic shape, or daily_fourier directly.
@@ -184,9 +199,24 @@ class DCParams:
         if len(p.dow_profile) != 7:
             raise ValueError("dow_profile needs 7 values (Monday..Sunday)")
         p.weekend_drop = float(1.0 - np.mean(p.dow_profile[5:]) / np.mean(p.dow_profile[:5]))
+        # site-to-site spread: 'low' / 'high' = 25th / 75th percentile UKPN site
+        if p.variability not in ("median", "low", "high"):
+            raise ValueError("variability must be 'median', 'low' or 'high'")
+        spread = None
+        if p.variability != "median":
+            spread = DC_VARIABILITY.get(p.dc_type, {}).get(p.variability)
+            if spread is None:
+                raise ValueError(f"variability='{p.variability}' is only available for "
+                                 f"{sorted(DC_VARIABILITY)} (calibrated presets)")
+        own_shape = (self.daily_fourier is not None or self.daily_amplitude is not None
+                     or self.peak_hour is not None)
+        if spread and not own_shape:
+            p.daily_fourier = tuple(v * spread["shape_scale"] for v in p.daily_fourier)
+            a1, b1 = p.daily_fourier[0], p.daily_fourier[1]
+            p.daily_amplitude = float(np.hypot(a1, b1) * p.base_utilization)
         for k in ("noise_sd", "noise_tau_h", "white_sd"):
             if getattr(p, k) is None:
-                setattr(p, k, preset[k])
+                setattr(p, k, spread[k] if spread else preset[k])
         if p.source_temp_c is None:
             if p.cooling_tech not in COOLING_TECH:
                 raise ValueError(f"cooling_tech must be one of {list(COOLING_TECH)}")

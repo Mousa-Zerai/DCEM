@@ -236,3 +236,26 @@ def test_temperature_nan_raises():
     t[5] = np.nan
     with pytest.raises(ValueError):
         simulate_profile(idx, t, DCParams())
+
+
+@pytest.mark.parametrize("dc_type", ["colocation", "enterprise"])
+def test_variability_levels_order(dc_type):
+    from dcem.model import utilisation_profile
+    idx = year_index(2023, 0.5)
+    sd, amp = {}, {}
+    for v in ("low", "median", "high"):
+        p = DCParams(dc_type=dc_type, variability=v).resolved()
+        u = utilisation_profile(idx, p)
+        sd[v] = np.std(np.diff(u))
+        amp[v] = np.hypot(p.daily_fourier[0], p.daily_fourier[1])
+    assert sd["low"] < sd["median"] < sd["high"]
+    assert amp["low"] < amp["median"] < amp["high"]
+
+
+def test_variability_errors_and_overrides():
+    with pytest.raises(ValueError):
+        DCParams(variability="huge").resolved()
+    with pytest.raises(ValueError):
+        DCParams(dc_type="hpc", variability="high").resolved()
+    p = DCParams(variability="high", noise_sd=0.001).resolved()
+    assert p.noise_sd == 0.001                      # explicit value wins

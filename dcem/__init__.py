@@ -17,12 +17,20 @@ __version__ = "0.2.0"
 
 from .api import Result, simulate, simulate_group, summary_table  # noqa: E402
 from .locations import GROUP_DESCRIPTIONS, Location, list_locations, resolve_location  # noqa: E402
-from .model import COOLING_TECH, DC_TYPES, DCParams, annual_summary, simulate_profile  # noqa: E402
+from .model import (  # noqa: E402
+    COOLING_TECH,
+    DC_TYPES,
+    DC_VARIABILITY,
+    DCParams,
+    annual_summary,
+    simulate_profile,
+)
 from .weather import WeatherData, get_weather  # noqa: E402
 
 __all__ = [
     "simulate", "simulate_group", "summary_table", "Result",
-    "DCParams", "DC_TYPES", "COOLING_TECH", "simulate_profile", "annual_summary",
+    "DCParams", "DC_TYPES", "DC_VARIABILITY", "COOLING_TECH",
+    "simulate_profile", "annual_summary",
     "Location", "list_locations", "resolve_location", "GROUP_DESCRIPTIONS",
     "get_weather", "WeatherData", "__version__",
 ]
