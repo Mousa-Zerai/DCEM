@@ -518,6 +518,35 @@ def plot(data, model_curves, a, path):
         axx.legend(fontsize=7)
     fig.savefig(path, dpi=150)
     plt.close(fig)
+# ── Site-to-site spread (for DCParams.variability) ─────────────────────────
+
+def calibrate_spread(raw=None, year: int = 2024, quantiles=(0.25, 0.75)) -> dict:
+    """
+    Noise parameters and daily-amplitude scale that reproduce the 25th and 75th
+    percentile UKPN sites of each type (variability='low' / 'high').
+    Shape and cooling stay at the median calibration.
+    """
+    raw = load_ukpn(None) if raw is None else raw
+    daily_t = daily_temperature([year])
+    sites, curves, _ = site_metrics(raw, year, daily_t)
+    _, weather = model_metrics(DCParams(), year, daily_t)
+    out = {}
+    for label, preset in TYPES.items():
+        g = sites[sites["dc_type"] == label]
+        amp = np.hypot(g["a1"], g["b1"])
+        med = target_for(sites, curves, label)
+        base = DCParams(dc_type=preset).resolved()
+        out[preset] = {}
+        for name, q in zip(("low", "high"), quantiles):
+            tgt = dict(med)
+            for k in ("resid_sd", "step_sd", "tau_h"):
+                tgt[k] = float(g[k].quantile(q))
+            p = calibrate(tgt, base, year, daily_t, weather)
+            out[preset][name] = {"noise_sd": round(p.noise_sd, 5), "noise_tau_h": round(p.noise_tau_h, 3),
+                                 "white_sd": round(p.white_sd, 5),
+                                 "shape_scale": round(float(amp.quantile(q) / amp.median()), 3)}
+    return out
+
 
 
 if __name__ == "__main__":
