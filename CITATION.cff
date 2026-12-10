@@ -2,7 +2,7 @@ cff-version: 1.2.0
 message: "If you use DCEM, please cite it as below."
 title: "DCEM: Data Centre Energy Model"
 abstract: >-
-  Open, physics-based Python tool that generates hourly or half-hourly profiles of
+  Open, semi-empirical Python tool that generates hourly or half-hourly profiles of
   data centre electricity demand, cooling, PUE, waste heat and recoverable heat,
   driven by ERA5 weather, with a district-heating demand limit. Load shape,
   variability and temperature response are calibrated to UK Power Networks metered

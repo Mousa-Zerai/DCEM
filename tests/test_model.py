@@ -1,4 +1,4 @@
-"""Core physics tests (offline: synthetic weather)."""
+"""Core model tests (offline: synthetic weather)."""
 
 import warnings
 

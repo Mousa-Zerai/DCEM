@@ -1,10 +1,12 @@
 # DCEM: Data Centre Energy Model
 
-An open-source, physics-based Python tool that generates hourly or half-hourly profiles of
+An open-source, **semi-empirical** Python tool that generates hourly or half-hourly profiles of
 data centre **electricity demand, cooling, PUE, waste heat and recoverable heat**, driven by
-real **ERA5 weather** for any location. It needs no operational data, so researchers can
-add a realistic data centre, existing or planned, to energy-system, grid, district-heating
-and Virtual Heat Plant (VHP) models.
+real **ERA5 weather** for any location. It combines an energy-balance structure (IT, cooling,
+infrastructure, PUE, heat) with an IT load profile and cooling response **calibrated to metered
+data from 82 UK data centres** and tested on a year not used for calibration. It needs no
+operational data from your site, so researchers can add a realistic data centre, existing or
+planned, to energy-system, grid, district-heating and Virtual Heat Plant (VHP) models.
 
 Developed as part of Virtual Heat Plant research at the University of Edinburgh.
 

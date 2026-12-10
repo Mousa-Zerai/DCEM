@@ -1,7 +1,7 @@
 """
 DCEM: Data Centre Energy Model.
 
-Open, physics-based hourly / half-hourly profiles of data centre electricity
+Open, semi-empirical hourly/ half-hourly profiles of data centre electricity
 demand, cooling, PUE, waste heat and recoverable heat, driven by ERA5 weather.
 
 Quick start

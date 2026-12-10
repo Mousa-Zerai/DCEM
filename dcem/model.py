@@ -1,5 +1,6 @@
 """
-DCEM core physics.
+DCEM core model: an energy-balance structure (IT, cooling, infrastructure, PUE,
+heat) with an IT load profile and cooling response calibrated to metered data.
 
 Chain evaluated at every time step (UTC):
 
