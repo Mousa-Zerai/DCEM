@@ -13,15 +13,15 @@ import argparse
 import sys
 
 from . import __version__
-from .locations import list_locations, GROUP_DESCRIPTIONS
-from .model import DCParams, DC_TYPES, COOLING_TECH
+from .locations import GROUP_DESCRIPTIONS, list_locations
+from .model import COOLING_TECH, DC_TYPES, DCParams
 
 
 def _add_model_args(p: argparse.ArgumentParser) -> None:
     g = p.add_argument_group("data centre")
     g.add_argument("--it-capacity", type=float, default=500.0, help="IT capacity, kW (default 500)")
     g.add_argument("--pue", type=float, default=1.4,
-                   help="PUE at 15 °C and mean load (default 1.4); see --pue-mode")
+                   help="PUE in free cooling (outdoor <= 12 °C) at mean load (default 1.4); see --pue-mode")
     g.add_argument("--utilisation", type=float, default=0.65, help="mean IT utilisation 0-1")
     g.add_argument("--dc-type", choices=list(DC_TYPES), default="colocation")
     g.add_argument("--idle-fraction", type=float, default=0.0,
@@ -31,6 +31,11 @@ def _add_model_args(p: argparse.ArgumentParser) -> None:
     g.add_argument("--recovery-fraction", type=float, default=0.40)
     g.add_argument("--hp-supply-temp", type=float, default=None,
                    help="add a heat pump delivering at this temperature, °C (e.g. 70)")
+    g.add_argument("--hp-supply-curve", type=float, nargs=4, default=None,
+                   metavar=("T_OUT_COLD", "T_SUP_COLD", "T_OUT_WARM", "T_SUP_WARM"),
+                   help="weather-compensated supply temperature, e.g. -5 80 15 65")
+    g.add_argument("--heat-demand-mwh", type=float, default=None,
+                   help="annual district-heating demand; limits used heat to demand")
     g.add_argument("--seed", type=int, default=42)
     w = p.add_argument_group("time and weather")
     w.add_argument("--year", type=int, default=2024)
@@ -49,7 +54,9 @@ def _params(a) -> DCParams:
     return DCParams(it_capacity_kw=a.it_capacity, pue=a.pue, base_utilization=a.utilisation,
                     dc_type=a.dc_type, idle_fraction=a.idle_fraction, pue_mode=a.pue_mode,
                     cooling_tech=a.cooling_tech, recovery_fraction=a.recovery_fraction,
-                    hp_supply_temp_c=a.hp_supply_temp, seed=a.seed)
+                    hp_supply_temp_c=a.hp_supply_temp,
+                    hp_supply_curve=tuple(a.hp_supply_curve) if a.hp_supply_curve else None,
+                    seed=a.seed)
 
 
 def _print_summary(r) -> None:
@@ -60,10 +67,16 @@ def _print_summary(r) -> None:
           f"infra {s['infrastructure_energy_mwh']:,.0f} | total {s['total_energy_mwh']:,.0f} MWh")
     print(f"  PUE     annual {s['annual_pue']:.3f} (range {s['min_pue']:.3f}-{s['max_pue']:.3f}) | "
           f"peak demand {s['peak_total_kw']:,.0f} kW")
-    print(f"  Heat    recoverable {s['recoverable_heat_mwh']:,.0f} MWh/yr at ~{s['heat_source_temp_c']:.0f} °C, "
+    print(f"  Heat    recoverable {s['recoverable_heat_mwh']:,.0f} MWh/yr "
+          f"at ~{s['heat_source_temp_c']:.0f} °C, "
           f"peak {s['peak_recoverable_kw']:,.0f} kW")
+    if "used_heat_mwh" in s:
+        print(f"  Network demand {s['heat_demand_mwh']:,.0f} MWh: used {s['used_heat_mwh']:,.0f} MWh "
+              f"({s['recovered_heat_used_fraction']:.0%} of recovered heat, "
+              f"{s['demand_covered_fraction']:.0%} of demand)")
     if "delivered_heat_mwh" in s:
-        print(f"          heat pump to {s['hp_supply_temp_c']:.0f} °C: COP {s['hp_cop']:.2f}, "
+        print(f"          heat pump to {s['hp_supply_temp_c']:.0f} °C (mean): "
+              f"seasonal COP {s['hp_cop']:.2f}, "
               f"{s['delivered_heat_mwh']:,.0f} MWh delivered, {s['hp_electricity_mwh']:,.0f} MWh electricity")
 
 
@@ -98,7 +111,8 @@ def main(argv=None) -> int:
         print("\nAny other place name is geocoded; or use --lat/--lon.")
         return 0
 
-    kw = dict(weather_source=a.weather, future_method=a.future_method, warming_c=a.warming)
+    kw = dict(weather_source=a.weather, future_method=a.future_method, warming_c=a.warming,
+              heat_demand_mwh=a.heat_demand_mwh)
     if a.cmd == "run":
         if not a.location and (a.lat is None or a.lon is None):
             ap.error("give a location name or --lat and --lon")

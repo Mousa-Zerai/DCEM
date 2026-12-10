@@ -12,7 +12,6 @@ Output: validation/results/weather_metoffice_*.csv and .png
 
 from __future__ import annotations
 
-import io
 import re
 from pathlib import Path
 

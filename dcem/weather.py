@@ -31,11 +31,9 @@ from __future__ import annotations
 import json
 import os
 import time
-import warnings
 from dataclasses import dataclass, field
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
-from typing import Optional
 
 import numpy as np
 import pandas as pd
@@ -371,18 +369,20 @@ def resample_to_timestep(hourly: pd.DataFrame, year: int,
     """
     Put hourly weather on the model's time grid (full year, UTC).
 
-    ERA5 values are instantaneous at the top of each hour. For sub-hourly steps
-    values are interpolated linearly in time; the final step(s) of the year
-    hold the last hourly value. Output length is always hours_in_year/timestep.
+    Model rows are means over [t, t + step), so weather is taken at the middle
+    of each step: ERA5 values (instantaneous, top of the hour) are interpolated
+    linearly to t + step/2; for steps longer than an hour the step mean is used.
+    The index is the step start. Output length is always hours_in_year / step.
     """
     target = year_index(year, timestep_hours)
-    h = hourly.reindex(year_index(year, 1.0))
-    if timestep_hours == 1:
-        return h.interpolate(limit_direction="both")
-    if timestep_hours < 1:
-        out = h.reindex(h.index.union(target)).interpolate(method="time",
-                                                             limit_direction="both")
-        return out.reindex(target)
-    # coarser than hourly: mean over each step
-    minutes = int(round(timestep_hours * 60))
-    return h.resample(f"{minutes}min").mean().reindex(target)
+    h = hourly.reindex(year_index(year, 1.0)).interpolate(limit_direction="both")
+    if timestep_hours > 1:
+        minutes = int(round(timestep_hours * 60))
+        return h.resample(f"{minutes}min").mean().reindex(target)
+    mid = target + pd.Timedelta(hours=timestep_hours / 2)
+    x = (h.index - h.index[0]) / pd.Timedelta(hours=1)
+    xm = (mid - h.index[0]) / pd.Timedelta(hours=1)
+    out = pd.DataFrame({c: np.interp(np.asarray(xm), np.asarray(x), h[c].to_numpy())
+                        for c in h.columns}, index=target)
+    out.index.name = "time"
+    return out

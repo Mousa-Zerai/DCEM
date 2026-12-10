@@ -39,7 +39,7 @@ import pandas as pd
 
 from dcem import DCParams, simulate
 from dcem.locations import from_coordinates
-from dcem.model import heat_pump
+from dcem.model import COOLING_TECH, heat_pump
 
 OUT = Path(__file__).parent / "results"
 ESPOO = from_coordinates(60.2055, 24.6559, "Espoo")
@@ -78,7 +78,7 @@ def main():
     r, cap = espoo()
     rows.append(dict(scheme="Espoo (Microsoft/Fortum)", quantity="share of recovered heat used, annual",
                      published="~75 %", dcem=f"{r.summary['recovered_heat_used_fraction']:.0%}",
-                     note=f"DC sized to cover 40 % of 2 TWh; ERA5 Espoo 2024; base 17 °C, DHW 20 %"))
+                     note="DC sized to cover 40 % of 2 TWh; ERA5 Espoo 2024; base 17 °C, DHW 20 %"))
     sens = []
     for year in (2022, 2023, 2024):
         for base in (15.5, 17.0):
@@ -96,11 +96,12 @@ def main():
     # B. Odense: heat-pump stage
     p = DCParams(source_temp_c=27.0, hp_supply_temp_c=72.5).resolved()
     cop = heat_pump(np.array([1.0]), p)["hp_cop"][0]
+    air = COOLING_TECH["air"]
     rows.append(dict(scheme="Odense (Meta/Fjernvarme Fyn)", quantity="heat-pump COP, 27 °C source -> 72.5 °C",
                      published="source 27->15 °C, supply 70-75 °C (COP not published)",
                      dcem=f"{cop:.2f}", note="DCEM estimate (Carnot efficiency 0.5); not testable until a measured COP is published"))
     rows.append(dict(scheme="Odense", quantity="heat-source temperature, air-cooled default",
-                     published="27 °C", dcem="30 °C", note="DCEM 'air' default; set source_temp_c to override"))
+                     published="27 °C", dcem=f"{air:.0f} °C", note="DCEM 'air' default; set source_temp_c to override"))
     rows.append(dict(scheme="Odense", quantity="HP operating hours",
                      published="~4,000 h/yr (80 GWh / 20 MW)", dcem="demand-limited (see Espoo)",
                      note="consistent with DCEM's demand cap: full-load hours well below 8,760"))
@@ -115,8 +116,8 @@ def main():
                      published="8 coldest months", dcem=f"{full} months",
                      note="5 MW DC vs space-heating-only demand (summer base load met by other plants)"))
     rows.append(dict(scheme="Stockholm (H&M)", quantity="cooling-water temperature to heat pumps",
-                     published="~20 °C", dcem="30 °C (air default)",
-                     note="DCEM's air default is optimistic for older air-cooled sites; use source_temp_c=20"))
+                     published="~20 °C", dcem=f"{air:.0f} °C (air default)",
+                     note="air default set between H&M (~20 °C) and Odense (27 °C); use source_temp_c per site"))
 
     tab = pd.DataFrame(rows)
     tab.to_csv(OUT / "heat_benchmark.csv", index=False)

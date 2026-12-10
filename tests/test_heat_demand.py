@@ -44,6 +44,14 @@ def test_heat_pump_with_demand_balance():
     assert (df["surplus_heat_kw"] >= -1e-9).all()
 
 
+def test_supply_curve_with_demand_balance():
+    r = run(heat_demand_mwh=40_000, hp_supply_curve=(-5.0, 80.0, 15.0, 65.0))
+    df = r.profile
+    np.testing.assert_allclose(df["hp_electricity_kw"], df["used_heat_kw"] / df["hp_cop"])
+    source = df["used_heat_kw"] - df["hp_electricity_kw"]
+    np.testing.assert_allclose(df["surplus_heat_kw"], df["recoverable_heat_kw"] - source, atol=1e-9)
+
+
 def test_large_demand_uses_everything():
     r = run(heat_demand_mwh=10_000_000)
     assert r.summary["recovered_heat_used_fraction"] == pytest.approx(1.0, abs=1e-6)

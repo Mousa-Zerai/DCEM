@@ -4,14 +4,13 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
-from typing import Optional, Union
 
 import numpy as np
 import pandas as pd
 
 from . import __version__
-from .locations import Location, resolve_location, list_locations
-from .model import DCParams, simulate_profile, annual_summary
+from .locations import Location, list_locations, resolve_location
+from .model import DCParams, annual_summary, simulate_profile
 from .weather import WeatherData, get_weather, year_index
 
 
@@ -29,18 +28,18 @@ class Result:
         return self.metadata["timestep_hours"]
 
     def save(self, output_dir=".", csv=True, excel=False, plots=False,
-             stem: Optional[str] = None) -> dict:
+             stem: str | None = None) -> dict:
         from .io import save_result
         return save_result(self, output_dir, csv=csv, excel=excel, plots=plots, stem=stem)
 
 
-def simulate(location: Union[str, Location, None] = None, year: int = 2024,
-             timestep_hours: float = 1.0, params: Optional[DCParams] = None,
-             lat: Optional[float] = None, lon: Optional[float] = None,
+def simulate(location: str | Location | None = None, year: int = 2024,
+             timestep_hours: float = 1.0, params: DCParams | None = None,
+             lat: float | None = None, lon: float | None = None,
              weather_source: str = "era5", weather_model: str = "era5",
              future_method: str = "analogue", warming_c: float = 0.0,
-             weather: Optional[WeatherData] = None,
-             it_kw=None, heat_demand=None, heat_demand_mwh: Optional[float] = None,
+             weather: WeatherData | None = None,
+             it_kw=None, heat_demand=None, heat_demand_mwh: float | None = None,
              heat_base_temp_c: float = 15.5, dhw_share: float = 0.15,
              **param_overrides) -> Result:
     """
@@ -115,16 +114,29 @@ def simulate(location: Union[str, Location, None] = None, year: int = 2024,
 
 
 def simulate_group(group: str, year: int = 2024, timestep_hours: float = 1.0,
-                   params: Optional[DCParams] = None, **kwargs) -> dict[str, Result]:
-    """Run the same data centre at every built-in location of a group (e.g. 'ESES')."""
-    return {loc.key: simulate(loc, year, timestep_hours, params, **kwargs)
-            for loc in list_locations(group)}
+                   params: DCParams | None = None, vary_seed: bool = False,
+                   **kwargs) -> dict[str, Result]:
+    """
+    Run the same data centre at every built-in location of a group (e.g. 'ESES').
+
+    By default every location uses the same random seed, so the load noise is identical
+    and differences between locations come from climate (and the small shift of local
+    solar time with longitude). ``vary_seed=True``
+    gives each location its own load noise (seed + position in the group).
+    """
+    from dataclasses import replace
+    params = params or DCParams()
+    out = {}
+    for i, loc in enumerate(list_locations(group)):
+        p = replace(params, seed=params.seed + i) if vary_seed else params
+        out[loc.key] = simulate(loc, year, timestep_hours, p, **kwargs)
+    return out
 
 
 def summary_table(results: dict[str, Result]) -> pd.DataFrame:
     """One row per location with the main annual metrics."""
     rows = []
-    for key, r in results.items():
+    for r in results.values():
         s = r.summary
         rows.append({
             "location": r.location.name,

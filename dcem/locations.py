@@ -24,8 +24,7 @@ real site is known (pass ``lat``/``lon`` for that).
 
 from __future__ import annotations
 
-from dataclasses import dataclass, field, asdict
-from typing import Optional
+from dataclasses import asdict, dataclass, field
 
 
 @dataclass(frozen=True)
@@ -39,7 +38,7 @@ class Location:
     country: str = "United Kingdom"
     region: str = ""               # e.g. council area or climate zone
     groups: tuple = field(default_factory=tuple)
-    elevation_m: Optional[float] = None
+    elevation_m: float | None = None
     note: str = ""
     source: str = "builtin"        # builtin | geocoded | coordinates
 
@@ -142,7 +141,7 @@ def _norm(text: str) -> str:
     return " ".join(text.strip().lower().replace("_", " ").split())
 
 
-def list_locations(group: Optional[str] = None) -> list[Location]:
+def list_locations(group: str | None = None) -> list[Location]:
     """Return built-in locations, optionally only those in ``group``."""
     if group is None:
         return list(_REGISTRY)
@@ -154,7 +153,7 @@ def list_locations(group: Optional[str] = None) -> list[Location]:
     return [loc for loc in _REGISTRY if g in loc.groups]
 
 
-def get_builtin(name: str) -> Optional[Location]:
+def get_builtin(name: str) -> Location | None:
     """Look up a built-in location by key, display name or alias (case-insensitive)."""
     n = _norm(name)
     key = n.replace(" ", "_")
@@ -168,7 +167,7 @@ def get_builtin(name: str) -> Optional[Location]:
     return None
 
 
-def from_coordinates(lat: float, lon: float, name: Optional[str] = None,
+def from_coordinates(lat: float, lon: float, name: str | None = None,
                      country: str = "") -> Location:
     """Build a Location from explicit coordinates (e.g. a real site)."""
     if not (-90 <= lat <= 90 and -180 <= lon <= 180):
@@ -179,8 +178,8 @@ def from_coordinates(lat: float, lon: float, name: Optional[str] = None,
                     country=country, source="coordinates")
 
 
-def resolve_location(name: Optional[str] = None, lat: Optional[float] = None,
-                     lon: Optional[float] = None, geocode: bool = True) -> Location:
+def resolve_location(name: str | None = None, lat: float | None = None,
+                     lon: float | None = None, geocode: bool = True) -> Location:
     """
     Resolve a location from a name or coordinates.
 
@@ -195,5 +194,5 @@ def resolve_location(name: Optional[str] = None, lat: Optional[float] = None,
         return builtin
     if not geocode:
         raise KeyError(f"'{name}' is not a built-in location and geocoding is off.")
-    from .weather import geocode as _geocode   # local import: avoids a cycle
+    from .weather import geocode as _geocode  # local import: avoids a cycle
     return _geocode(name)

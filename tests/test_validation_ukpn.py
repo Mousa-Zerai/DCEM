@@ -8,7 +8,6 @@ import pandas as pd
 import pytest
 
 from dcem import DCParams, simulate
-from dcem.weather import synthetic_year
 
 pytest.importorskip("pyarrow")
 SPEC = importlib.util.spec_from_file_location(

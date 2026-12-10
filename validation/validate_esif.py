@@ -47,6 +47,7 @@ from dcem import DCParams
 from dcem.model import simulate_profile
 
 OUT = Path(__file__).parent / "results"
+_DEF = DCParams()
 
 
 # ── Loading ────────────────────────────────────────────────────────────────
@@ -107,7 +108,10 @@ def load(power_path=None, weather_path=None, tz="America/Denver", temp_unit="aut
 
 # ── Analyses ───────────────────────────────────────────────────────────────
 
-def hinge_fit(x, y, grid=np.arange(-5, 25.5, 0.5)):
+GRID_TB = np.arange(-5, 25.5, 0.5)
+
+
+def hinge_fit(x, y, grid=GRID_TB):
     """y = a + b_below*min(x-Tb,0) + b_above*max(x-Tb,0); grid search on Tb."""
     x, y = np.asarray(x, float), np.asarray(y, float)
     ok = np.isfinite(x) & np.isfinite(y)
@@ -193,7 +197,7 @@ def heat_reuse(df):
     tot = {"reuse_share_of_it_annual": float(reuse_kw.sum() / df["it_power_kw"].sum()),
            "reuse_winter_share_DJF": float(m.loc[[12, 1, 2], "reuse_share_of_it"].mean()),
            "reuse_summer_share_JJA": float(m.loc[[6, 7, 8], "reuse_share_of_it"].mean()),
-           "dcem_recoverable_share_of_it_default": 0.40 * 0.98}
+           "dcem_recoverable_share_of_it_default": _DEF.recovery_fraction * _DEF.it_heat_fraction}
     return tot, m
 
 
@@ -271,7 +275,8 @@ def plot(df, hinge, monthly, path):
     if monthly is not None:
         a_ = ax[2]
         a_.bar(monthly.index, monthly["reuse_share_of_it"] * 100, label="ESIF reused heat / IT energy")
-        a_.axhline(0.40 * 0.98 * 100, color="r", ls="--", label="DCEM recoverable (default 39 %)")
+        share = _DEF.recovery_fraction * _DEF.it_heat_fraction * 100
+        a_.axhline(share, color="r", ls="--", label=f"DCEM recoverable (default {share:.0f} %)")
         a_.set(xlabel="Month", ylabel="%", title="Heat reuse by month", xticks=range(1, 13))
         a_.legend(fontsize=8)
         a_.grid(alpha=0.3)

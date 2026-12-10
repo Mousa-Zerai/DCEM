@@ -1,5 +1,32 @@
 # Changelog
 
+## 0.2.0
+
+Changes from an independent code review (December 2026).
+
+### Fixed
+- **Cooling no longer switches off at low utilisation.** Infrastructure power is now sized as
+  a share of the PUE overhead at mean IT load, not of full capacity. Before, at ≤ 20 %
+  utilisation (typical of UK sites) the cooling coefficient fell to zero. Cooling slope
+  recalibrated on UKPN 2024: 0.027 /°C (was 0.030); test-year results unchanged in substance.
+- **Weather at the middle of each step.** Rows are means over [t, t + step); temperature is now
+  interpolated to t + step/2 (was the value at t).
+
+### New
+- Weather-compensated heat-pump supply temperature (`hp_supply_curve`, CLI
+  `--hp-supply-curve`): COP varies with outdoor temperature; summary reports the seasonal COP.
+- CLI `--heat-demand-mwh`; `run_dcem.py` gains `hp_supply_curve` and `heat_demand_mwh`.
+- `simulate_group(..., vary_seed=True)` gives each location its own load noise.
+- Example notebooks, CITATION.cff, CONTRIBUTING.md, issue templates, pre-commit and ruff.
+
+### Changed
+- `it_heat_fraction` 0.98 → 1.0 (all IT electricity ends as heat); heat constants documented
+  as assumptions with ranges.
+- Air-cooled heat-source default 30 → 25 °C (H&M Stockholm ~20 °C, Meta Odense 27 °C).
+- Tests: offline weather tests with faked downloads (coverage 76 % → 95 %); network tests
+  skip immediately when Open-Meteo is unreachable; CI adds a lint job and uses
+  actions/checkout@v6 and actions/setup-python@v6 (Node 24).
+
 ## 0.1.0 (in development)
 
 Restructured from the single script `DC_energy_modelling_v2.py` (now in `legacy/`)
@@ -30,14 +57,14 @@ into the installable `dcem` package.
 
 ### Calibrated against UKPN (96 sites), tested out of sample
 - Two-harmonic daily shape and Monday–Sunday profile; AR(1) + white noise; free-cooling
-  threshold in the cooling response (flat below 12 °C, +3 %/°C of cooling power above).
+  threshold in the cooling response (flat below 12 °C, +2.7 %/°C of cooling power above; 3.0 %/°C before the 0.2.0 fix).
   Calibrated on 2024, tested on 2025: daily-profile RMSE 6.1 % → 0.34 % (co-located) and
   5.8 % → 0.71 % (enterprise) versus the April 2025 model; see `validation/README.md`.
 - Default workload type is now `colocation` (78 of 96 UKPN sites).
 - Reference PUE is defined in free-cooling conditions (outdoor T ≤ 12 °C).
 
 ### Changed
-- **PUE**: three modes. `reference` (default): input PUE applies at 15 °C and mean load,
+- **PUE**: three modes. `reference` (default): input PUE applies in free cooling (≤ 12 °C) at mean load,
   climate moves the annual PUE. `annual`: annual energy-weighted PUE equals the input.
   `legacy`: original equations. Previously the output PUE did not match the input.
 - **Seasonal IT term removed** (default). UKPN data are whole-site meter readings, so their

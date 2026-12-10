@@ -1,5 +1,5 @@
 [build-system]
-requires = ["setuptools>=64"]
+requires = ["setuptools>=77"]
 build-backend = "setuptools.build_meta"
 
 [project]
@@ -7,8 +7,9 @@ name = "dcem"
 dynamic = ["version"]
 description = "Data Centre Energy Model: hourly/half-hourly data centre electricity demand, PUE and recoverable waste heat driven by ERA5 weather"
 readme = "README.md"
-license = { text = "MIT" }
-authors = [{ name = "Mousa Zerai" }]
+license = "MIT"
+license-files = ["LICENSE"]
+authors = [{ name = "Mousa Zerai" }]   # add: email = "..."
 requires-python = ">=3.10"
 dependencies = [
     "numpy>=1.24",
@@ -19,14 +20,18 @@ dependencies = [
 keywords = ["data centre", "energy modelling", "waste heat", "district heating", "PUE", "ERA5"]
 classifiers = [
     "Programming Language :: Python :: 3",
-    "License :: OSI Approved :: MIT License",
+    "Programming Language :: Python :: 3.10",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Intended Audience :: Science/Research",
     "Operating System :: OS Independent",
     "Topic :: Scientific/Engineering",
 ]
 
 [project.optional-dependencies]
 excel = ["openpyxl>=3.0"]
-dev = ["pytest>=7", "openpyxl>=3.0", "pyarrow>=12"]
+dev = ["pytest>=7", "pytest-cov>=4", "openpyxl>=3.0", "pyarrow>=12", "ruff>=0.6"]
 validation = ["pyarrow>=12"]
 
 [project.scripts]
@@ -34,6 +39,9 @@ dcem = "dcem.cli:main"
 
 [project.urls]
 Homepage = "https://github.com/Mousa-Zerai/DCEM"
+Documentation = "https://github.com/Mousa-Zerai/DCEM#readme"
+Changelog = "https://github.com/Mousa-Zerai/DCEM/blob/main/CHANGELOG.md"
+Issues = "https://github.com/Mousa-Zerai/DCEM/issues"
 
 [tool.setuptools]
 packages = ["dcem"]
@@ -44,3 +52,17 @@ version = { attr = "dcem.__version__" }
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 markers = ["network: needs internet access (Open-Meteo)"]
+
+[tool.ruff]
+line-length = 110
+target-version = "py310"
+extend-exclude = ["legacy"]
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "B", "UP"]
+ignore = ["E731", "B905"]
+
+[tool.ruff.lint.per-file-ignores]
+"tests/*" = ["E501"]
+"validation/*" = ["E501"]
+"examples/*" = ["E501", "E702"]

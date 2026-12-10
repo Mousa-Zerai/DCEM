@@ -28,6 +28,16 @@ Developed as part of Virtual Heat Plant research at the University of Edinburgh.
 - **Your own data**: pass a measured IT power series (`it_kw=`) instead of the synthetic profile.
 - **Outputs**: CSV, Excel, JSON metadata, figures; summary tables across many locations.
 
+## Examples
+
+Notebooks in [`examples/`](examples/):
+
+1. [Half-hourly UK site](examples/01_half_hourly_uk_site.ipynb): one site and the whole ESES region.
+2. [Heat pump, heat demand and the VHP hand-off](examples/02_heat_pump_and_vhp_handoff.ipynb):
+   weather-compensated heat pump, demand-limited heat use, CSV for a VHP optimiser.
+3. [Bring your own IT data](examples/03_bring_your_own_it_data.ipynb): measured IT power in,
+   cooling, PUE and heat out.
+
 ## Built-in locations
 
 | Group | Locations |
@@ -101,18 +111,25 @@ At each time step (UTC):
    (ω = 2π/24), `D` the Monday–Sunday multipliers, `x` an AR(1) drift and `e` white noise.
 2. **IT power** `P_IT = C·(idle + (1 − idle)·u)` (default `idle = 0`).
 3. **Cooling** `P_cool = k·P_IT·f(T)` with a free-cooling threshold:
-   `f(T) = 1 + s·max(T − T_b, 0)`, `T_b = 12 °C`, `s = 0.03 /°C`.
-4. **Infrastructure** constant, `P_inf = 0.2·(PUE − 1)·C`.
+   `f(T) = 1 + s·max(T − T_b, 0)`, `T_b = 12 °C`, `s = 0.027 /°C`. Weather is taken at the middle
+   of each step (rows are means over the step).
+4. **Infrastructure** constant, `P_inf = 0.2·(PUE − 1)·mean(P_IT)`: a fixed power sized as a share
+   of the overhead at mean load, so cooling keeps responding at low utilisation.
 5. **PUE** `PUE(t) = (P_IT + P_cool + P_inf)/P_IT`; `k` is set by `pue_mode`:
    - `reference` (default): the PUE you enter holds in free cooling (T ≤ 12 °C) at mean load;
      warmer climates have a higher annual PUE;
    - `annual`: the annual energy-weighted PUE equals the input (when a site's measured PUE
      is known);
    - `legacy`: the original equations.
-6. **Waste heat** `Q_w = 0.98·P_IT + 0.10·P_cool`; **recoverable** `Q_r = 0.40·Q_w`, available
-   at ~30 °C (air), ~45 °C (liquid) or ~50 °C (immersion).
+6. **Waste heat** `Q_w = P_IT + 0.10·P_cool` (all IT electricity ends as heat; 10 % of cooling
+   electricity is fans and pumps inside the captured loop); **recoverable** `Q_r = 0.40·Q_w`, available
+   at ~25 °C (air), ~45 °C (liquid) or ~50 °C (immersion). The 0.10 and 0.40 are design
+   assumptions (ranges 0–0.3 and 0.3–0.9): set them per site.
 7. **Heat pump (optional)** `COP = η·T_sup/(T_sup − T_src)` (K, η = 0.5),
-   `P_hp = Q_r/(COP − 1)`, delivered heat `Q_r + P_hp`.
+   `P_hp = Q_r/(COP − 1)`, delivered heat `Q_r + P_hp`. The supply temperature is fixed
+   (`hp_supply_temp_c`) or weather-compensated (`hp_supply_curve`), so the COP varies with
+   outdoor temperature.
+8. **District-heating demand (optional)** used heat = min(available, demand) in every step.
 
 The daily shape, weekly profile, noise and cooling response of the `colocation` and
 `enterprise` presets are calibrated to UK Power Networks metered data (2024) and tested on
@@ -130,7 +147,7 @@ All parameters are in `dcem.DCParams`; workload presets in `dcem.DC_TYPES`.
 | `outdoor_temp_c`, `relative_humidity_pct` | °C, % | ERA5 weather |
 | `waste_heat_kw`, `recoverable_heat_kw` | kW | heat |
 | `actual_pue` | – | instantaneous PUE |
-| `hp_cop`, `hp_electricity_kw`, `delivered_heat_kw`, `total_load_with_hp_kw` | –, kW | only with a heat pump |
+| `hp_supply_temp_c`, `hp_cop`, `hp_electricity_kw`, `delivered_heat_kw`, `total_load_with_hp_kw` | °C, –, kW | only with a heat pump |
 | `heat_demand_kw`, `used_heat_kw`, `unmet_demand_kw`, `surplus_heat_kw` | kW | only with a heat demand |
 
 Multiply kW by the step length (h) for kWh.
@@ -155,6 +172,25 @@ See [`validation/`](validation/README.md).
 pytest                    # all tests (downloads a little ERA5 data)
 pytest -m "not network"   # offline only
 ```
+
+## Citing DCEM
+
+Please cite the software using [`CITATION.cff`](CITATION.cff) (GitHub shows a "Cite this repository"
+button). A Zenodo DOI will be added with the first archived release.
+
+## Contributing
+
+See [`CONTRIBUTING.md`](CONTRIBUTING.md). Bug reports and validation data are welcome.
+
+## Repository layout
+
+| Folder | Contents |
+|---|---|
+| `dcem/` | the package |
+| `tests/` | unit tests (`pytest -m "not network"` runs offline) |
+| `validation/` | validation scripts, results and data sources |
+| `examples/` | notebooks |
+| `legacy/` | the original 2025 scripts, kept for reference only: **not maintained or supported** |
 
 ## Data and licences
 

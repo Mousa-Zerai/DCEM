@@ -1,6 +1,5 @@
 """Tests that download ERA5 from Open-Meteo. Skipped with: pytest -m "not network"."""
 
-import pandas as pd
 import pytest
 
 from dcem import get_weather, resolve_location, simulate
