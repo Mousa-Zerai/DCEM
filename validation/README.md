@@ -7,6 +7,8 @@ Run from the repository root with the package installed (`pip install -e .`).
 |---|---|---|---|---|
 | 1 | ERA5 temperature (the weather input) | Met Office historic station data, 8 Scottish stations, 2015–2024 (public) | `validate_weather_metoffice.py` | **Done** |
 | 2 | Electricity demand: daily and weekly shape, seasonality, temperature response, variability. Calibrate 2024, test 2025 | UKPN Data Centre Demand Profiles (96 sites: 18 enterprise, 78 co-located; half-hourly, Jan 2023 – Oct 2026; CC BY 4.0, free login) | `validate_demand_ukpn.py` | **Done** |
+| 2b | Transfer to unseen sites | UKPN, repeated random 50/50 site splits | `crossval_sites_ukpn.py` | **Done** |
+| 5 | Which assumptions drive the outputs | Model only (1,000-run Latin hypercube) | `sensitivity_analysis.py` | **Done** |
 | 3 | Cooling vs dry/wet-bulb temperature, IT/cooling split, driven PUE prediction, heat reuse | NREL/NLR ESIF data-centre PUE time series (public, DOI 10.7799/3015212) | `validate_esif.py` | Script ready and tested on stand-in data; **data needed** |
 | 4 | Demand-limited heat use, heat-pump stage | Published schemes: Espoo (Microsoft/Fortum), Odense (Meta/Fjernvarme Fyn), Stockholm (Stockholm Exergi, H&M) | `benchmark_heat_schemes.py` | **Done** |
 
@@ -123,3 +125,50 @@ Sources: Fortum / Eurelectric (Espoo 40 %, ~75 % used annually, low summer deman
 2026 (2 TWh/yr, 180 MW heat pumps, 800 MWh storage); Alfa Laval (Odense heat-pump data sheet);
 Axios 2022 (Stockholm Exergi buys all available DC heat in the eight coldest months); Stockholm
 Exergi (H&M cooling water ~20 °C).
+
+## 2b. Transfer to unseen sites (done)
+
+`python validation/crossval_sites_ukpn.py --splits 30`. The sites of each type are split at random
+into halves, 30 times: calibrate on one half (2024), score on the other half. Median [10th, 90th
+percentile] over splits:
+
+| Type | Test | Daily RMSE (%) | Monthly r | Residual sd error (%) | Step sd error (%) |
+|---|---|---|---|---|---|
+| Co-located | seen sites, unseen year | 0.28 [0.23, 0.34] | 0.91 [0.85, 0.96] | −14 [−22, +5] | +1 [−7, +13] |
+| Co-located | unseen sites, same year | 0.29 [0.20, 0.41] | 0.93 [0.89, 0.95] | +2 [−25, +40] | 0 [−20, +36] |
+| Co-located | **unseen sites, unseen year** | **0.34 [0.22, 0.49]** | **0.93 [0.86, 0.96]** | −7 [−29, +11] | +4 [−16, +27] |
+| Enterprise | seen sites, unseen year | 0.75 [0.51, 1.35] | 0.82 [0.17, 0.92] | −15 [−32, +7] | +9 [−18, +108] |
+| Enterprise | unseen sites, same year | 0.56 [0.40, 0.91] | 0.39 [−0.16, 0.77] | −1 [−44, +56] | +9 [−57, +134] |
+| Enterprise | **unseen sites, unseen year** | **0.82 [0.59, 2.06]** | **0.79 [0.30, 0.89]** | −17 [−49, +54] | −7 [−52, +117] |
+
+The co-located calibration (66 sites) transfers to unseen sites with little loss of accuracy. The
+enterprise preset (16 sites, 8 per half) is weakly constrained: use it with care, and show the
+range with `variability="low"` / `"high"`. The fitted temperature slope varies widely between
+splits (`results/ukpn_crossval_summary.csv`), but the sensitivity analysis shows it has little
+effect on annual results in Scottish climates.
+
+**Site-to-site spread.** `results/ukpn_variability_presets.json` gives noise and daily-amplitude
+scale for the 25th and 75th percentile sites of each type (`DCParams(variability=...)`), from
+`calibrate_spread()` in `validate_demand_ukpn.py`; the 75th-percentile site is 2–3 times as
+variable as the 25th.
+
+## 5. Global sensitivity analysis (done)
+
+`python validation/sensitivity_analysis.py --n 1000`. Case: 10 MW (IT) colocation, City of
+Edinburgh, 2024, weather-compensated heat pump, 60 GWh/yr network. Twelve uncertain inputs sampled
+over plausible ranges (Latin hypercube); standardised rank regression coefficients (rank
+R² 0.95–1.00) and a one-at-a-time tornado (`results/sensitivity_*.csv`, `*.png`).
+
+| Output | Main drivers (SRRC) |
+|---|---|
+| Total electricity, peak demand | mean utilisation (0.92), PUE (0.35); site variability (0.21) for peak only |
+| Annual PUE | PUE input (1.00); cooling threshold and slope < 0.1 |
+| Recoverable heat, heat used | heat recovery fraction (0.82), utilisation (0.56) |
+| Share of recovered heat used | recovery fraction (−0.74), utilisation (−0.51), heating base temperature (0.34), hot-water share (0.24) |
+| Seasonal COP | heat-pump Carnot efficiency (0.87), source temperature (0.46) |
+
+Over the sampled ranges the 5–95 % output range is: annual PUE 1.23–1.60; recoverable heat
+17–58 GWh; share of recovered heat used 65–94 %; seasonal COP 3.0–4.7. The heat recovery
+fraction, an assumption, is the largest single source of uncertainty in the heat outputs (0.4 →
+0.9 raises recoverable heat by 125 %), so measured heat-reuse data (ESIF) is the most valuable
+next validation. Users should set it from their own site's design where known.

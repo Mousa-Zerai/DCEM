@@ -4,9 +4,9 @@ An open-source, **semi-empirical** Python tool that generates hourly or half-hou
 data centre **electricity demand, cooling, PUE, waste heat and recoverable heat**, driven by
 real **ERA5 weather** for any location. It combines an energy-balance structure (IT, cooling,
 infrastructure, PUE, heat) with an IT load profile and cooling response **calibrated to metered
-data from 82 UK data centres** and tested on a year not used for calibration. It needs no
-operational data from your site, so researchers can add a realistic data centre, existing or
-planned, to energy-system, grid, district-heating and Virtual Heat Plant (VHP) models.
+data from 82 UK data centres** and tested on sites and a year not used for calibration. It
+needs no operational data from your site, so researchers can add a realistic data centre,
+existing or planned, to energy-system, grid, district-heating and Virtual Heat Plant (VHP) models.
 
 Developed as part of Virtual Heat Plant research at the University of Edinburgh.
 
@@ -135,7 +135,8 @@ At each time step (UTC):
 
 The daily shape, weekly profile, noise and cooling response of the `colocation` and
 `enterprise` presets are calibrated to UK Power Networks metered data (2024) and tested on
-2025 (see Validation).
+2025 (see Validation). `variability="low"` / `"high"` gives the 25th / 75th percentile UKPN
+site instead of the median, to show the spread between real sites.
 
 All parameters are in `dcem.DCParams`; workload presets in `dcem.DC_TYPES`.
 
@@ -164,6 +165,13 @@ See [`validation/`](validation/README.md).
   on 2024, tested on 2025: whole-site daily profile within 0.34 % RMSE (co-located) and
   0.71 % (enterprise); day-of-week r = 0.90–0.96; seasonal r = 0.86–0.93; short-term
   variability within 8–21 %.
+- **Transfer to unseen sites** (30 random 50/50 site splits): co-located sites not used for
+  calibration, in a later year, 0.34 % RMSE (10–90 %: 0.22–0.49 %). The enterprise preset (16
+  sites) transfers less well: 0.82 % (0.59–2.06 %); use `variability="low"` / `"high"` to show
+  the range.
+- **Sensitivity analysis** (1,000-run Latin hypercube): electricity and PUE are driven by the
+  user's PUE and utilisation; heat outputs by the heat recovery fraction (an assumption) and,
+  for the heat pump, by its efficiency and source temperature.
 - **Heat use**: against published schemes. Espoo: 82 % of recovered heat used (published
   ~75 %); Stockholm: all heat used in 7 months (published: 8 coldest months).
 - **Cooling and IT/cooling split**: NREL ESIF data centre (script ready; awaiting data).

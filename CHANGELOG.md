@@ -1,5 +1,24 @@
 # Changelog
 
+## 0.3.0
+
+### Validation
+- Transfer to unseen sites: 30 random 50/50 splits of the UKPN sites. Co-located: 0.34 %
+  daily-profile RMSE on unseen sites in an unseen year (10–90 %: 0.22–0.49 %); enterprise
+  0.82 % (0.59–2.06 %), weakly constrained (`validation/crossval_sites_ukpn.py`).
+- Global sensitivity analysis, 1,000-run Latin hypercube over 12 inputs
+  (`validation/sensitivity_analysis.py`): heat outputs are dominated by the heat recovery
+  fraction; electricity and PUE by the user's PUE and utilisation.
+
+### New
+- `DCParams(variability="low" | "median" | "high")` and CLI `--variability`: the 25th / 75th
+  percentile UKPN site of the type (noise and daily amplitude), to show the spread between sites.
+- `calibrate_spread()` in `validation/validate_demand_ukpn.py` reproduces those presets.
+
+### Changed
+- Described as semi-empirical (energy-balance structure with load profile and cooling response
+  calibrated to metered data) rather than physics-based.
+
 ## 0.2.0
 
 Changes from an independent code review (December 2026).

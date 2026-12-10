@@ -13,7 +13,7 @@ Quick start
 >>> r.save("results", csv=True, excel=True, plots=True)
 """
 
-__version__ = "0.2.0"
+__version__ = "0.3.0"
 
 from .api import Result, simulate, simulate_group, summary_table  # noqa: E402
 from .locations import GROUP_DESCRIPTIONS, Location, list_locations, resolve_location  # noqa: E402
