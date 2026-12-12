@@ -28,7 +28,7 @@ The "range" column is the range used in the global sensitivity analysis
 
 | Parameter | Default | Range | Status | Evidence and notes |
 |---|---|---|---|---|
-| `cooling_t_base_c` | 12 °C | 8–16 °C | calibrated | Hinge in UKPN whole-site load vs daily-mean temperature. Applied to hourly temperature in the model; the slope is calibrated through the same daily pipeline, so the two are consistent. ESIF (sub-metered, liquid cooled, cooling towers): best-fit threshold 11 °C wet-bulb, 15.5 °C dry-bulb, but weather explains little of its overhead (R² ≤ 0.07), so ESIF neither confirms nor contradicts the threshold. |
+| `cooling_t_base_c` | 12 °C | 8–16 °C | calibrated | Hinge in UKPN whole-site load vs daily-mean temperature. Applied to hourly temperature in the model; the slope is calibrated through the same daily pipeline, so the two are consistent. ESIF (sub-metered, liquid cooled, cooling towers), 2017–22: a weak hinge at 11 °C wet-bulb (5–95 % 10–13.5 °C; 15.5 °C dry-bulb), consistent with 12 °C, but weather explains only 7 % of its hourly overhead; none identifiable in 2024–25. |
 | `cooling_slope_above` | 0.027 /°C | 0.010–0.050 | calibrated | UKPN 2024. Poorly constrained year to year (cross-validation error −40 % to +110 %), hence the wide range. |
 | `infra_share` | 0.2 | 0.1–0.3 | assumption | UPS losses, lighting and security as a share of the overhead at mean load. |
 | `pue_mode` | reference | – | – | `annual` when the site's measured annual PUE is known. |

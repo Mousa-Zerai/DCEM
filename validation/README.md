@@ -151,44 +151,50 @@ python validation/validate_esif.py --years 2024-2025 --fit-year 2024 --test-year
 
 | Test | ESIF | DCEM / comment |
 |---|---|---|
-| Cooling overhead vs **wet-bulb**: threshold, slope above, R² | 11.0 °C, +5.9 %/°C, **0.07** | Weather explains 7 % of the hourly overhead. Rerun for the straight-line R² and the bootstrap interval of the threshold before calling the hinge confirmed |
-| Cooling overhead vs dry-bulb | 15.5 °C, +2.0 %/°C, 0.04 | Same order as DCEM's +2.7 %/°C, but not well determined. In 2024–25 dry-bulb fits slightly better than wet-bulb (0.042 vs 0.037), so the choice of driver is not robust |
+| Cooling overhead vs **wet-bulb**: threshold [5–95 %], slope above, R² (straight line) | 11.0 °C [10.0, 13.5], +5.9 %/°C, **0.066** (0.026) | A weak but identifiable free-cooling hinge, close to DCEM's 12 °C. Weather explains 7 % of the hourly overhead |
+| Cooling overhead vs dry-bulb | 15.5 °C [13.5, 18.0], +2.0 %/°C, 0.036 (0.020) | Same order as DCEM's +2.7 %/°C; wet-bulb fits better in this regime |
 | Split of the overhead (~3 % of IT) | cooling 30 %, pumps 36 %, HVAC 25 %, lights and plugs 9 %, **unaccounted 0.1 %** | Sub-meters close the balance. DCEM's infrastructure share is 20 % (includes UPS losses, which ESIF's PUE does not) |
-| Driven prediction, fit 2018 → test 2019: annual PUE | observed **1.0297**, DCEM **1.0337**; persistence (2018 PUE) 1.0312 | Overhead energy +13.7 % (DCEM) vs +5 % (persistence). At PUE ≈ 1.03 the PUE error looks tiny; the overhead error is the meaningful one |
-| Driven prediction: hourly overhead | R² −0.11, RMSE 11 kW on ~33 kW | No hourly skill: overhead swings are operational (pumps, HVAC), not temperature-driven |
-| Reused heat / IT energy | 2017 **12.6 %**, 2018 7.9 %, 2019 5.3 %, 2020 3.8 %, 2021 2.0 %, 2022 3.0 %; mean **5.8 %** | DCEM's default recoverable share is 40 % |
-| Seasonality of reuse | winter (DJF) 5.1 %, summer (JJA) 4.3 %; highest in May and October | Weak; not a simple space-heating pattern |
+| Driven prediction, hinge fitted on 2018 only, test 2019: annual PUE | observed **1.0297**; DCEM 1.0331; persistence (2018 PUE) 1.0312 | Overhead energy **+11.7 % (DCEM) vs +5.2 % (persistence)**: persistence is better here. At PUE ≈ 1.03 the PUE error looks tiny; the overhead error is the meaningful one |
+| Driven prediction: hourly overhead | R² −0.04 (persistence −0.01), RMSE 11 kW on ~33 kW | No hourly skill for either: overhead swings are operational (pumps, HVAC), not temperature-driven |
+| Reused heat / IT energy (mean reused heat) | 2017 **12.6 %** (115 kW), 2018 7.9 % (85 kW), 2019 5.3 % (63 kW), 2020 3.8 % (40 kW), 2021 2.0 % (25 kW), 2022 3.0 % (36 kW); mean **5.8 %** | DCEM's default recoverable share is 40 % |
+| Seasonality of reuse within each year (`esif_heat_reuse_month_by_year.csv`) | peak month differs every year: Oct (2017), Apr (2018), Oct (2019), Feb (2020), Nov (2021), Jun (2022); some months 0 | No consistent winter (space-heating) peak |
 
-**Results, 2024–25** (`results/esif_2024_2025/`): HVAC is 70 % of the overhead; overhead again
-does not follow temperature (R² 0.04); annual PUE fitted on 2024 predicts 2025 within 0.003
-(observed 1.0650, DCEM 1.0683; persistence 1.0706), i.e. overhead energy +5 % (DCEM) vs +9 %
-(persistence); hourly R² −3.6. ERE equals PUE to four decimals: **no heat reuse is recorded** for
-the new system. This could be real or an artefact of the metering change that also broke the
-`energy_reuse` column; confirm with the dataset authors before citing it as a result.
+**Results, 2024–25** (`results/esif_2024_2025/`): HVAC is 70 % of the overhead. No hinge is
+identifiable: the threshold's 5–95 % interval spans −0.5 to 25 °C (dry-bulb) and −4.5 to 12.5 °C
+(wet-bulb), and the hinge adds less than 0.002 to the straight line's R² (0.04). Annual
+prediction, fitted on 2024, test 2025: observed PUE 1.0650, DCEM 1.0642, persistence 1.0706, i.e.
+overhead energy **−1.2 % (DCEM) vs +8.6 % (persistence)**: DCEM is better here. Hourly R² −6.7
+(persistence −1.7). Reused heat is 0.4–0.8 kW on average (ERE equals PUE): **no heat reuse is
+recorded** for the new system. This could be real or an artefact of the metering change that also
+broke the `energy_reuse` column; confirm with the dataset authors before citing it as a result.
 
 **What ESIF shows**
 * DCEM's energy balance is consistent with a sub-metered site: the sub-meters close the overhead
-  to 0.1 %, and DCEM driven by measured IT power predicts the unseen year's overhead energy within
-  +5 % to +14 %. That is no better than carrying the previous year's PUE forward (+5 % and +9 %):
-  at this site the annual overhead is a near-constant share of IT, which any method captures.
+  to 0.1 %. Driven by measured IT power, DCEM predicts the unseen year's overhead energy to
+  +11.7 % (2019) and −1.2 % (2025); carrying the previous year's PUE forward gives +5.2 % and
+  +8.6 %. One year each: at this site the annual overhead is a near-constant share of IT, which
+  any reasonable method captures to within about 10 %.
 * At a warm-water liquid-cooled site with PUE ~1.03–1.07 the overhead is almost independent of
-  weather, so DCEM's hourly cooling response (calibrated on UK air-cooled sites) cannot be tested
-  hour by hour here, and should not be applied to such sites without `cooling_slope_above` ≈ 0.
+  weather. A weak free-cooling hinge is identifiable in 2017–22 (wet-bulb 11 °C, 5–95 % 10–13.5 °C),
+  close to DCEM's UK-calibrated 12 °C, but it explains only 7 % of the hourly variation, and none
+  is identifiable in 2024–25. DCEM's hourly cooling response (calibrated on UK air-cooled sites)
+  therefore cannot be tested hour by hour here, and should not be applied to such sites without
+  `cooling_slope_above` ≈ 0.
 * **Realised heat reuse is a small fraction of the heat available.** With liquid cooling most IT
   heat reaches warm water, yet the building used 2–13 % of it per year (5.8 % on average). This is
   consistent with the sensitivity finding (§5) that the heat sink, not the source, limits reuse,
   and it is why DCEM separates heat *available* (`recovery_fraction`) from heat *used*
-  (`source_heat_used_kw`, ERF). It is not a test of the demand limit itself: reuse fell about
-  six-fold in absolute terms (about 115 kW in 2017 to 25–35 kW in 2021–22) while the building's
-  heat demand should be roughly stable, and the pooled monthly pattern peaks in May and October,
-  not in winter. Changes in ESIF's heat uses, operation or metering are the likelier cause; see
-  `esif_heat_reuse_month_by_year.csv` (rerun) for the seasonal pattern within each year.
+  (`source_heat_used_kw`, ERF). It is **not a test of the demand limit itself**: reuse fell about
+  five-fold in absolute terms (115 kW in 2017 to 25–36 kW in 2021–22) while the building's heat
+  demand should be roughly stable, and within each year the peak month differs (October, April,
+  February, November, June) with no consistent winter peak. Changes in ESIF's heat uses,
+  operation or metering are the likelier cause.
 
-**After review** (rerun needed to fill in): the hinge is now compared with a straight line
-(`r2_linear`, `r2_gain_over_linear`) and given 5–95 % block-bootstrap intervals by calendar month
-(`--bootstrap 200`); the driven prediction fits its driver and hinge on the fit year only (it used
-all years, including the test year, before) and reports the persistence baseline; heat reuse is
-also given per month within each year and in kW.
+**Method** (after review): the hinge is compared with a straight line (`r2_linear`,
+`r2_gain_over_linear`) and given 5–95 % block-bootstrap intervals by calendar month
+(`--bootstrap 200`); the driven prediction fits its driver and hinge on the fit year only, and
+reports a persistence baseline (the fit year's overhead / IT ratio); heat reuse is also given per
+month within each year and in kW.
 
 **Method check** (`tests/test_validation_esif.py`): on stand-in files with a known wet-bulb hinge
 (8 °C), °F temperatures, local timestamps and a seasonal reuse pattern, the script recovers the

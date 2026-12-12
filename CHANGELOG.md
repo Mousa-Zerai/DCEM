@@ -30,9 +30,11 @@
   Calibrated model labelled "DCEM calibrated" (was "v0.1 calibrated").
 - ESIF validation on the published NREL/NLR data (2017–2022 and 2024–25): loader adapted to the
   real file format (outdoor_* columns, `ere`, UTC, 1970 rows). Sub-meters close the energy balance;
-  overhead energy in an unseen year within +5 to +14 % (no better than persistence); the overhead
-  hardly follows weather at this liquid-cooled site (R² ≤ 0.07); measured heat reuse 2–13 % of IT
-  energy (mean 5.8 %); none recorded after 2023 (to be confirmed with the data authors).
+  overhead energy in an unseen year +11.7 % (2019) and −1.2 % (2025) vs persistence +5.2 % and
+  +8.6 % (one year each); a weak wet-bulb hinge (11 °C, 5–95 % 10–13.5 °C) explains 7 % of the
+  hourly overhead in 2017–22 and none is identifiable in 2024–25; measured heat reuse 2–13 % of IT
+  energy (mean 5.8 %) with no consistent seasonal pattern; none recorded after 2023 (to be
+  confirmed with the data authors).
 - ESIF after review: hinge vs straight line and block-bootstrap intervals; driver and hinge fitted on
   the fit year only (no test-year leakage); persistence baseline; reuse per month within each year.
 - `vhp_table()` with a heat demand returned the heat dispatched, not the heat available: fixed.
