@@ -28,6 +28,11 @@
   vs 0.89), and its error for one site (0.89 %) is at the site-to-site floor (0.92 %). Sobol and
   rank regression agree: heat use is driven mainly by network size, ERF by the recovery fraction.
   Calibrated model labelled "DCEM calibrated" (was "v0.1 calibrated").
+- ESIF validation on the published NREL/NLR data (2017–2022 and 2024–25): loader adapted to the
+  real file format (outdoor_* columns, `ere`, UTC, 1970 rows). Annual PUE predicted within 0.004 in
+  an unseen year; the overhead hardly follows weather at this liquid-cooled site (R² ≤ 0.07); the
+  sub-meters close the energy balance; measured heat reuse 2–13 % of IT energy (mean 5.8 %),
+  limited by the building's demand, and none after 2023.
 
 ### Validation
 - Transfer to unseen sites: 30 random 50/50 splits of the UKPN sites. Co-located: 0.34 %

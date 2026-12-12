@@ -28,7 +28,7 @@ The "range" column is the range used in the global sensitivity analysis
 
 | Parameter | Default | Range | Status | Evidence and notes |
 |---|---|---|---|---|
-| `cooling_t_base_c` | 12 °C | 8–16 °C | calibrated | Hinge in UKPN whole-site load vs daily-mean temperature. Applied to hourly temperature in the model; the slope is calibrated through the same daily pipeline, so the two are consistent. |
+| `cooling_t_base_c` | 12 °C | 8–16 °C | calibrated | Hinge in UKPN whole-site load vs daily-mean temperature. Applied to hourly temperature in the model; the slope is calibrated through the same daily pipeline, so the two are consistent. ESIF (sub-metered, liquid cooled, cooling towers): threshold 11 °C wet-bulb, 15.5 °C dry-bulb, but weather explains little of its overhead (R² ≤ 0.07). |
 | `cooling_slope_above` | 0.027 /°C | 0.010–0.050 | calibrated | UKPN 2024. Poorly constrained year to year (cross-validation error −40 % to +110 %), hence the wide range. |
 | `infra_share` | 0.2 | 0.1–0.3 | assumption | UPS losses, lighting and security as a share of the overhead at mean load. |
 | `pue_mode` | reference | – | – | `annual` when the site's measured annual PUE is known. |
@@ -39,7 +39,7 @@ The "range" column is the range used in the global sensitivity analysis
 |---|---|---|---|---|
 | `it_heat_fraction` | 1.0 | – | physics | All IT electricity ends as heat in the data hall. |
 | `cooling_heat_fraction` | 0.10 | 0–0.3 | assumption | Fans and pumps inside the captured loop. |
-| `recovery_fraction` | 0.40 | 0.3–0.9 | assumption (largest heat uncertainty) | Share of waste heat captured for reuse. It mixes two things: how much heat reaches a water loop (high for chilled-water and liquid-cooled sites) and how much of it the heat pump and connection are sized to take. Retrofitted air-cooled sites with part-sized heat pumps sit near 0.3–0.5; chilled-water sites with full-sized heat pumps can approach 0.9. Set it from the site design; see the validation README for data to test it against. |
+| `recovery_fraction` | 0.40 | 0.3–0.9 | assumption (largest heat uncertainty) | Share of waste heat captured for reuse. It mixes two things: how much heat reaches a water loop (high for chilled-water and liquid-cooled sites) and how much of it the heat pump and connection are sized to take. Retrofitted air-cooled sites with part-sized heat pumps sit near 0.3–0.5; chilled-water sites with full-sized heat pumps can approach 0.9. Set it from the site design. It is heat *available*; heat actually *used* depends on the network (`source_heat_used_kw`, ERF). Measured at ESIF (liquid cooled, building heat only): 2–13 % of IT energy used in 2017–22 (mean 5.8 %), none after 2023 (validation README §3). |
 | `source_temp_c` / `cooling_tech` | 25 °C (air) | 18–32 °C | literature | H&M Stockholm ~20 °C, Meta Odense 27 → 15 °C; liquid 45 °C, immersion 50 °C. |
 | `hp_carnot_efficiency` | 0.5 | 0.4–0.6 | literature | Large district-heating heat pumps. |
 | `hp_supply_temp_c` / `hp_supply_curve` | none | – | design input | E.g. (−5, 80, 15, 65) for a 3rd-generation network. |
