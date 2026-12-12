@@ -7,7 +7,9 @@ Run from the repository root with the package installed (`pip install -e .`).
 |---|---|---|---|---|
 | 1 | ERA5 temperature (the weather input) | Met Office historic station data, 8 Scottish stations, 2015–2024 (public) | `validate_weather_metoffice.py` | **Done** |
 | 2 | Electricity demand: daily and weekly shape, seasonality, temperature response, variability. Calibrate 2024, test 2025 | UKPN Data Centre Demand Profiles (96 sites: 18 enterprise, 78 co-located; half-hourly, Jan 2023 – Oct 2026; CC BY 4.0, free login) | `validate_demand_ukpn.py` | **Done** |
-| 3 | Cooling vs dry/wet-bulb temperature, IT/cooling split, driven PUE prediction, heat reuse | NREL/NLR ESIF data-centre PUE time series (public, DOI 10.7799/3015212) | `validate_esif.py` | Script ready and tested on stand-in data; **data needed** |
+| 2b | Transfer to unseen sites | UKPN, repeated random 50/50 site splits | `crossval_sites_ukpn.py` | **Done** |
+| 5 | Which assumptions drive the outputs | Model only (1,000-run Latin hypercube + Sobol) | `sensitivity_analysis.py` | **Done** |
+| 3 | Cooling vs dry/wet-bulb temperature, IT/cooling split, driven PUE prediction, heat reuse | NREL/NLR ESIF data-centre PUE time series (public, DOI 10.7799/3015212) | `validate_esif.py` | **Done** (2017–2022; 2024–25 as a second regime) |
 | 4 | Demand-limited heat use, heat-pump stage | Published schemes: Espoo (Microsoft/Fortum), Odense (Meta/Fjernvarme Fyn), Stockholm (Stockholm Exergi, H&M) | `benchmark_heat_schemes.py` | **Done** |
 
 ## 1. ERA5 vs Met Office stations (done)
@@ -57,9 +59,11 @@ rolling mean.
 
 ### Results on the test year (2025, not used for calibration)
 
-| Metric | Co-located: April 2025 model / v0.1 pre-UKPN / **v0.1 calibrated** | Enterprise: April 2025 / pre-UKPN / **calibrated** |
+| Metric | Co-located: April 2025 model / DCEM uncalibrated / **DCEM calibrated** | Enterprise: April 2025 / uncalibrated / **calibrated** |
 |---|---|---|
 | Daily profile RMSE (% of mean) | 6.09 / 2.34 / **0.34** | 5.81 / 6.17 / **0.71** |
+| Skill vs a flat profile (1 = perfect, 0 = no better than flat) | −2.45 / −0.33 / **0.81** | −1.79 / −1.96 / **0.66** |
+| One individual site vs the model, RMSE (median over sites) | 6.26 / 2.90 / **0.93** | 6.60 / 7.01 / **2.66** |
 | Daily profile correlation r | 0.984 / 0.986 / **0.993** | 0.974 / 0.966 / 0.964 |
 | Daily timing error (first-harmonic phase) | +0.13 h / −0.12 h / **+0.02 h** | −0.11 h / −0.46 h / +0.60 h |
 | Day-of-week correlation r | 0.57 / 0.94 / **0.96** | 0.53 / 0.90 / 0.90 |
@@ -73,34 +77,101 @@ Full tables: `results/ukpn_scores.csv`, `results/ukpn_metrics_comparison.csv`; f
 `results/ukpn_validation_2024_2025.png`; calibrated values `results/ukpn_calibrated_presets.json`
 (copied into `dcem.DC_TYPES`).
 
+### Baselines (test year 2025)
+A daily swing of only a few per cent makes any small RMSE look good, so each model is also
+compared with two naive baselines and with the spread between individual sites:
+
+| | Co-located | Enterprise |
+|---|---|---|
+| Flat profile (no daily cycle): RMSE | 1.77 % | 2.08 % |
+| Persistence (2024 median site, unchanged): RMSE / skill | 0.42 % / 0.76 | 0.72 % / 0.66 |
+| **DCEM calibrated**: RMSE / skill | **0.34 % / 0.81** | **0.71 % / 0.66** |
+| Persistence / DCEM: day-of-week r | 0.93 / **0.96** | 0.92 / 0.90 |
+| Persistence / DCEM: monthly (detrended) r | 0.91 / **0.93** | 0.84 / **0.86** |
+| One individual site: persistence / DCEM | 0.96 % / **0.93 %** | 2.70 % / 2.66 % |
+| Floor: individual sites vs their own group's median curve | 1.02 % | 2.33 % |
+
+* Both earlier models were **worse than a flat profile** (negative skill); after calibration DCEM
+  removes 81 % (co-located) and 66 % (enterprise) of the flat profile's error.
+* DCEM matches or beats persistence, the strongest naive baseline, and is better on the seasonal
+  pattern because it responds to the test year's weather. Persistence cannot be used for other
+  locations, years or sizes, or for cooling, PUE and heat.
+* The median-curve RMSE (0.34 %) describes the *typical* UK site. For one particular site the
+  error is about 0.9 % (co-located) and 2.7 % (enterprise), close to the floor set by how much
+  individual sites differ from their group: no single profile can do better without that site's
+  own data. Report both numbers.
+
+Columns in `results/ukpn_scores.csv`: `rmse_flat_pct`, `skill_vs_flat` (1 − RMSE / RMSE of the flat
+profile), `rmse_site_median_pct`, `rmse_site_floor_pct`.
+
 ### Notes for interpretation
 * The hour of the maximum is not a robust timing metric: the top of the median profile is a
   plateau 2–3.5 h wide. The first-harmonic phase is used instead.
 * With the calibrated cooling response, about half of the whole-site daily swing comes from
   cooling following the afternoon temperature, and the IT swing is ±1–1.5 %. Meter data cannot
-  separate the two; sub-metered data (e.g. ESIF) is needed to confirm the split.
+  separate the two. The sub-metered ESIF site (§3) confirms the structure but, being liquid
+  cooled at PUE 1.03, cannot calibrate the UK air-cooled split.
 * Enterprise results rest on 16 sites and vary more between years (daily amplitude 0.020 in
   2024, 0.029 in 2025); the co-located preset (66 sites) is the better-constrained one.
 * **Method check**: on synthetic sites generated with known parameters plus planted zeros
   and spikes, the calibration recovers the cooling slope, Fourier coefficients, day-of-week
   profile and noise parameters (`tests/test_validation_ukpn.py`).
 
-## 3. ESIF: cooling, IT/cooling split, heat reuse (data needed)
+## 3. ESIF: cooling, IT/cooling split, heat reuse (done)
 
 **Data**: Clark, S. and Strelka, J. (2025). *NLR HPC Facility Power Usage Effectiveness (PUE)
-Data*. NLR Data Catalog, Golden, CO. DOI 10.7799/3015212 (https://doi.org/10.7799/3015212).
-Download the README, the power-metrics Parquet (~105 MB) and the weather-station Parquet
-(~56 MB) into `data/raw/esif/`. (On 9 Dec 2026 the catalogue was offline for maintenance and the
-old data.nrel.gov file links no longer resolved.) Check the README for the time zone of `ts`.
+Data*. NLR Data Catalog, Golden, CO. DOI 10.7799/3015212 (https://doi.org/10.7799/3015212),
+last updated 29 Jan 2026. Download the README and the two Parquet files (power metrics ~105 MB,
+outside weather ~56 MB) into `data/raw/esif/` (not committed). One-minute data, Nov 2015 – Aug 2025.
 
-**Run**: `python validation/validate_esif.py --tz America/Denver` (use the README's time zone).
+**The published files differ from the catalogue README** (checked December 2026), and the script
+handles this: weather columns are `outdoor_air_temp` / `outdoor_air_humidity` (°F); ERE is in
+`ere` (complete for every year), while `energy_reuse` is empty before 2023 and holds impossible
+negative values after, so it is ignored; a few logger rows are stamped 1970-01-01 and dropped.
+Timestamps are **UTC** (the warmest hour of the day is 21 UTC, 14:00 in Colorado).
 
-Tests: (1) cooling overhead / IT vs dry-bulb and wet-bulb temperature, hinge fit of threshold and
-slopes, compared with DCEM's free-cooling hinge; (2) split of non-IT power into cooling, pumps,
-HVAC, plug & light, and whether "infrastructure" is constant; (3) DCEM driven by measured IT power
-and temperature, fitted on one year and tested on the next (hourly overhead R², PUE RMSE, bias);
-(4) reused heat = (PUE − ERE) × IT, by month, against DCEM's recoverable heat.
-Temperature in °F is detected and converted. ESIF is warm-water liquid cooled (PUE ≈ 1.03–1.06).
+**Two operating regimes.** 2016–2022: IT 0.8–1.3 MW, overhead ~30 kW, PUE 1.03. 2023–25: a new
+HPC system, IT 2.1–2.7 MW, HVAC up from ~9 to 110–140 kW, PUE 1.07–1.12. The main analysis uses
+2017–2022 (fit 2018, test 2019, both with complete weather); 2024–25 is run separately.
+
+**Run**:
+```bash
+python validation/validate_esif.py --years 2017-2022 --fit-year 2018 --test-year 2019
+python validation/validate_esif.py --years 2024-2025 --fit-year 2024 --test-year 2025 \
+    --out validation/results/esif_2024_2025
+```
+
+**Results, 2017–2022** (46,706 hours; `results/esif_*.csv`, `results/esif_validation.png`)
+
+| Test | ESIF | DCEM / comment |
+|---|---|---|
+| Cooling overhead vs **wet-bulb**: threshold, slope above, R² | 11.0 °C, +5.9 %/°C, **0.07** | Free-cooling hinge present, as in DCEM (12 °C dry-bulb from UKPN); wet-bulb fits better than dry-bulb (R² 0.04), as expected with cooling towers |
+| Cooling overhead vs dry-bulb | 15.5 °C, +2.0 %/°C, 0.04 | Same order as DCEM's calibrated +2.7 %/°C |
+| Split of the overhead (~3 % of IT) | cooling 30 %, pumps 36 %, HVAC 25 %, lights and plugs 9 %, **unaccounted 0.1 %** | Sub-meters close the balance. DCEM's infrastructure share is 20 % (includes UPS losses, which ESIF's PUE does not) |
+| Driven prediction, fit 2018 → test 2019: annual PUE | observed **1.0297**, DCEM **1.0337** | Annual PUE within 0.004 in an unseen year |
+| Driven prediction: hourly overhead | R² −0.11, RMSE 11 kW on ~33 kW | Not predictable from weather at this site: overhead swings are operational (pumps, HVAC), not temperature-driven |
+| Reused heat / IT energy | 2017 **12.6 %**, 2018 7.9 %, 2019 5.3 %, 2020 3.8 %, 2021 2.0 %, 2022 3.0 %; mean **5.8 %** | DCEM's default recoverable share is 40 % |
+| Seasonality of reuse | winter (DJF) 5.1 %, summer (JJA) 4.3 %; highest in May and October | Weak; not a simple space-heating pattern |
+
+**Results, 2024–25** (`results/esif_2024_2025/`): HVAC is 70 % of the overhead; overhead again
+does not follow temperature (R² 0.04); annual PUE fitted on 2024 predicts 2025 within 0.003
+(observed 1.0650, DCEM 1.0683); hourly R² negative. ERE equals PUE: **no heat reuse is recorded**
+for the new system.
+
+**What ESIF shows**
+* DCEM's structure holds on a sub-metered site: a free-cooling threshold with a modest slope
+  above it, wet-bulb as the better driver for cooling towers, and annual PUE predicted within
+  0.003–0.004 in an unseen year in both regimes.
+* At a warm-water liquid-cooled site with PUE ~1.03–1.07 the overhead is almost independent of
+  weather, so DCEM's hourly cooling response (calibrated on UK air-cooled sites) cannot be tested
+  hour by hour here, and should not be applied to such sites without `cooling_slope_above` ≈ 0.
+* **Realised heat reuse is set by the demand, not by the source.** With liquid cooling nearly all
+  IT heat is recoverable, yet the building used 2–13 % of it (5.8 % on average) and none after
+  2023. This supports the sensitivity finding (§5) that the size of the heat sink decides how much
+  heat is used, and it is why DCEM separates recoverable heat (`recovery_fraction`, heat
+  *available*) from heat used (`source_heat_used_kw`, ERF). Reuse also fell in absolute terms
+  (about 115 kW in 2017 to 25–35 kW in 2021–22), so changes in ESIF's heat uses or metering may
+  play a part; we do not over-interpret the trend.
 
 **Method check** (`tests/test_validation_esif.py`): on stand-in files with a known wet-bulb hinge
 (8 °C), °F temperatures, local timestamps and a seasonal reuse pattern, the script recovers the
@@ -123,3 +194,103 @@ Sources: Fortum / Eurelectric (Espoo 40 %, ~75 % used annually, low summer deman
 2026 (2 TWh/yr, 180 MW heat pumps, 800 MWh storage); Alfa Laval (Odense heat-pump data sheet);
 Axios 2022 (Stockholm Exergi buys all available DC heat in the eight coldest months); Stockholm
 Exergi (H&M cooling water ~20 °C).
+
+## 2b. Transfer to unseen sites (done)
+
+`python validation/crossval_sites_ukpn.py --splits 30`. The sites of each type are split at random
+into halves, 30 times: calibrate on one half (2024), score on the other half. Median [10th, 90th
+percentile] over splits:
+
+| Type | Test | Model | Daily RMSE (%) | Skill vs flat | One site, RMSE (%) | Monthly r |
+|---|---|---|---|---|---|---|
+| Co-located | seen sites, unseen year | DCEM | 0.28 [0.23, 0.34] | 0.83 [0.80, 0.87] | 0.87 [0.73, 1.00] | 0.91 [0.85, 0.96] |
+| Co-located | unseen sites, same year | DCEM | 0.29 [0.20, 0.41] | 0.79 [0.73, 0.85] | 0.68 [0.60, 0.83] | 0.93 [0.89, 0.95] |
+| | | persistence | 0.24 [0.18, 0.38] | 0.83 [0.70, 0.87] | 0.70 [0.60, 0.81] | 0.94 [0.90, 0.97] |
+| Co-located | **unseen sites, unseen year** | **DCEM** | **0.34 [0.22, 0.49]** | **0.78 [0.71, 0.86]** | **0.89 [0.76, 1.07]** | **0.93 [0.86, 0.96]** |
+| | | persistence | 0.42 [0.21, 0.60] | 0.76 [0.67, 0.86] | 0.91 [0.79, 1.06] | 0.89 [0.81, 0.94] |
+| Enterprise | seen sites, unseen year | DCEM | 0.75 [0.51, 1.35] | 0.64 [0.44, 0.75] | 2.38 [1.22, 2.84] | 0.82 [0.17, 0.92] |
+| Enterprise | unseen sites, same year | DCEM | 0.56 [0.40, 0.91] | 0.64 [0.41, 0.74] | 1.32 [1.01, 1.51] | 0.39 [−0.16, 0.77] |
+| | | persistence | 0.63 [0.46, 0.93] | 0.60 [0.40, 0.70] | 1.34 [1.07, 1.49] | 0.38 [0.01, 0.63] |
+| Enterprise | **unseen sites, unseen year** | **DCEM** | **0.82 [0.59, 2.06]** | **0.62 [0.33, 0.70]** | **2.35 [1.77, 2.94]** | **0.79 [0.30, 0.89]** |
+| | | persistence | 0.92 [0.62, 2.09] | 0.57 [0.33, 0.67] | 2.34 [1.81, 2.94] | 0.68 [0.22, 0.83] |
+
+Persistence = the calibration half's own median site (2024), used unchanged. The site-to-site
+floor for one site on unseen sites in the unseen year is 0.92 % (co-located) and 2.28 %
+(enterprise). Noise metrics (`err_resid_sd`, `err_step_sd`, `err_tau_h`) are in
+`results/ukpn_crossval_summary.csv`; the model's drift is slightly shorter-lived than the data's
+(correlation time about −18 %).
+
+When the year changes, DCEM beats persistence for both types, most clearly in the seasonal
+pattern (monthly r 0.93 vs 0.89 co-located, 0.79 vs 0.68 enterprise), and its error for a single
+unseen site is at the site-to-site floor. Within the same year persistence is slightly better on
+shape and weekly pattern, as expected: it uses that year's own data, which DCEM never sees.
+
+The co-located calibration (66 sites) transfers to unseen sites with little loss of accuracy. The
+enterprise preset (16 sites, 8 per half) is weakly constrained: use it with care, and show the
+range with `variability="low"` / `"high"`. The fitted temperature slope varies widely between
+splits (`results/ukpn_crossval_summary.csv`), but the sensitivity analysis shows it has little
+effect on annual results in Scottish climates.
+
+**Site-to-site spread.** `results/ukpn_variability_presets.json` gives noise and daily-amplitude
+scale for the 25th and 75th percentile sites of each type (`DCParams(variability=...)`), from
+`calibrate_spread()` in `validate_demand_ukpn.py`; the 75th-percentile site is 2–3 times as
+variable as the 25th.
+
+## 5. Global sensitivity analysis (done)
+
+```bash
+python validation/sensitivity_analysis.py --n 1000                 # LHS + rank regression
+python validation/sensitivity_analysis.py --method sobol --n 256   # Sobol S1/ST (pip install SALib)
+```
+
+Case: 10 MW (IT) colocation, City of Edinburgh, ERA5 2024, hourly, weather-compensated heat pump
+(80 °C at −5 °C, 65 °C at 15 °C), network demand 20–120 GWh/yr from the built-in generator.
+Thirteen uncertain inputs, with ranges chosen to cover real sites; the range and reason for each
+are in `results/sensitivity_ranges.csv` and `docs/assumptions.md`. Two methods: a 1,000-run Latin
+hypercube with standardised rank regression coefficients (SRRC, rank R² 0.86–1.00), and Sobol
+indices (Saltelli sampling, 3,840 runs; S1 first-order, ST total, bootstrap 95 % intervals ±0.01–0.12).
+
+| Output | Main drivers: SRRC (LHS) | Main drivers: Sobol ST |
+|---|---|---|
+| Total electricity | utilisation 0.93, PUE 0.31 | utilisation 0.88, PUE 0.15 |
+| Annual PUE | PUE input 1.00; cooling threshold and slope < 0.06 | PUE input 1.00 |
+| Peak demand | utilisation 0.90, PUE 0.36, site variability 0.16 | utilisation 0.79, PUE 0.20, variability 0.04 |
+| Recoverable heat | utilisation 0.75, recovery fraction 0.65 | utilisation 0.56, recovery fraction 0.44 |
+| Data-centre heat used by the network | utilisation 0.63, recovery fraction 0.56, network demand 0.36 | utilisation 0.45, recovery fraction 0.33, network demand 0.24 |
+| **Share of recovered heat used** | **network demand 0.68**, utilisation −0.47, recovery fraction −0.41, heating base temperature 0.22, hot-water share 0.19 | **network demand 0.57**, utilisation 0.21, recovery fraction 0.18 |
+| **Energy reuse factor (ERF)** | **recovery fraction 0.73**, network demand 0.40, PUE −0.28, utilisation −0.27 | **recovery fraction 0.52**, network demand 0.26, PUE 0.11, utilisation 0.09 |
+| Seasonal COP | Carnot efficiency 0.77, source temperature 0.59 | Carnot efficiency 0.61, source temperature 0.39 |
+
+Cooling threshold and slope, infrastructure share and cooling-heat share have Sobol ST ≤ 0.01 for
+every output.
+
+**Findings**
+* The two methods rank the inputs the same way.
+* Electricity and PUE are set by the user's inputs (utilisation and PUE); the calibrated cooling
+  parameters barely matter in Edinburgh's climate.
+* Recoverable heat is set by utilisation and the heat recovery fraction (an assumption).
+* **How much of that heat is used is set mainly by the size of the network relative to the
+  source** (`sensitivity_heat_use.png`), not by data-centre parameters: the value of the heat is
+  decided on the network side.
+* The ERF is driven most by the recovery fraction, so measured heat-reuse data (§6) is the most
+  valuable next validation.
+* Interactions are small: ST − S1 ≤ 0.08 for every input, and first-order effects explain about
+  81 % (ERF) to 87 % (share used) of the variance; the rest comes mostly from recovery fraction ×
+  network demand, because heat used is the minimum of supply and demand.
+* Convergence: SRRC from 250 and 500 runs differ from 1,000 runs by at most 0.06 and 0.03, and
+  the top driver of every output is unchanged (`results/sensitivity_convergence.csv`).
+
+5–95 % output ranges over the sampled inputs: total electricity 34–112 GWh; annual PUE 1.18–1.70;
+peak demand 5.2–14.9 MW; recoverable heat 13–56 GWh; share of recovered heat used 52–99 %;
+ERF 0.20–0.56; seasonal COP 3.0–4.9. These ERF values are for a site **connected** to a heat
+network: for comparison, EU data centres that reuse any heat report country averages of
+0.006–0.46, and only about 1.8 % of EU data-centre heat is reused overall (COM(2026) 500).
+
+## 6. Data to validate heat reuse (next step)
+
+| Source | What it gives | Use in DCEM |
+|---|---|---|
+| NREL/NLR ESIF data-centre time series (DOI 10.7799/3015212) | IT, cooling, HVAC power and an `energy_reuse` (ERE) column, plus an on-site weather station | Sub-metered test of the IT/cooling split *and* a measured heat-reuse time series: the only open dataset with both. **Done (§3)**: reuse 2–13 % of IT, demand-limited. |
+| EU data-centre database (EED Art. 12, Delegated Regulation 2024/1364); Commission report COM(2026) 500 | ERF per reporting site (aggregated publicly): ~770 sites, 67 reusing any heat, ~1.8 % of EU data-centre heat reused | Distribution check: DCEM's `erf` for sites with a known network connection should fall in the reported range of reusing sites (country averages 0.006–0.46). |
+| German data-centre register (EnEfG §13–14, published Aug 2026) | Per-site annual energy, PUE, heat reused, connected and used capacity for ~319 sites | Site-level annual test of ERF and of `base_utilization` (sites use ~35 % of capacity). Check data quality first: UBA found ~4 % of records report more heat than electricity. |
+| Operator / utility figures (Fortum Espoo, Fjernvarme Fyn Odense, Stockholm Exergi) | Annual heat delivered, heat-pump size, source temperatures | Annual benchmarks (already in §4); ask the utilities for monthly delivered heat, which tests the seasonal shape of heat use. |

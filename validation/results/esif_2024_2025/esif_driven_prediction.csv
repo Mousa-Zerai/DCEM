@@ -1,0 +1,3 @@
+,overhead_rmse_kw,overhead_bias_pct,overhead_r2,pue_rmse,annual_pue_obs,annual_pue_model
+fit,83.94198,-3.34151,-0.30451,0.05977,1.07057,1.06821
+test,29.87544,5.04188,-3.62558,0.02044,1.06498,1.06825

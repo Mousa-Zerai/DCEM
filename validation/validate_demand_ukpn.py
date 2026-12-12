@@ -356,12 +356,43 @@ def score(model: dict, sites: pd.DataFrame, curves: dict, label: str) -> dict:
            "r_dow": float(np.corrcoef(dow, model["_dow"])[0, 1]),
            "r_month": float(np.corrcoef(mon, model["_month"])[0, 1]),
            "rmse_daily_pct": float(np.sqrt(np.nanmean((prof - model["_profile"]) ** 2)) * 100)}
+    # Baselines and per-site view. The daily swing is only a few per cent, so a small
+    # RMSE alone says little: compare with a flat profile (no daily cycle at all), and
+    # with how far individual sites sit from their own group's median curve (the
+    # floor for any single-profile model of one unknown site).
+    rmse_flat = float(np.sqrt(np.nanmean((prof - 1.0) ** 2)) * 100)
+    site_vs_model = [np.sqrt(np.nanmean((curves[n]["_profile"] - model["_profile"]) ** 2)) * 100
+                     for n in names]
+    site_vs_median = [np.sqrt(np.nanmean((curves[n]["_profile"] - prof) ** 2)) * 100
+                      for n in names]
+    out.update({
+        "rmse_flat_pct": rmse_flat,
+        "skill_vs_flat": 1.0 - out["rmse_daily_pct"] / rmse_flat if rmse_flat > 0 else np.nan,
+        "rmse_site_median_pct": float(np.nanmedian(site_vs_model)),
+        "rmse_site_floor_pct": float(np.nanmedian(site_vs_median)),
+    })
     # where does the model fall in the distribution of sites (percentile), per metric
     for k in ("daily_amp_rel", "weekend_ratio", "resid_sd", "step_sd", "tau_h", "slope_above"):
         v = g[k].dropna()
         out[f"pct_{k}"] = float((v < model[k]).mean() * 100) if len(v) else np.nan
         out[f"err_{k}"] = float((model[k] - v.median()) / abs(v.median())) * 100 if len(v) else np.nan
     return out
+
+
+def persistence_model(sites: pd.DataFrame, curves: dict, label: str) -> dict:
+    """
+    Naive baseline: predict the test year with the calibration year's median site
+    (curves and scalar metrics), no model at all. DCEM should match it on shape (it is
+    calibrated to the same median) and add what persistence cannot: other locations,
+    weather years, the IT/cooling split, heat.
+    """
+    g = sites[sites["dc_type"] == label]
+    names = g["site"]
+    m = {k: float(g[k].median()) for k in SCALARS}
+    m["_profile"] = np.nanmedian([curves[n]["_profile"] for n in names], axis=0)
+    m["_dow"] = np.nanmedian([curves[n]["_dow"] for n in names], axis=0)
+    m["_month"] = np.nanmedian([curves[n]["_month"] for n in names], axis=0)
+    return m
 
 
 def main(argv=None):
@@ -410,8 +441,8 @@ def main(argv=None):
         sites, curves = data[y]
         split = "calibration" if y == a.calib_year else "test (out-of-sample)"
         variants = {"April 2025 model": ("legacy", None),
-                    "v0.1 pre-UKPN": ("default", None),
-                    "v0.1 calibrated": ("calibrated", None)}
+                    "DCEM uncalibrated": ("default", None),
+                    "DCEM calibrated": ("calibrated", None)}
         for label, preset in TYPES.items():
             for vname, (kind, _) in variants.items():
                 if kind == "legacy":
@@ -425,6 +456,11 @@ def main(argv=None):
                 rows.append({"year": y, "type": label, "source": vname,
                              **{k: m.get(k) for k in SCALARS}})
                 model_curves[(y, label, vname)] = m
+            if y == a.test_year:            # naive baseline: last year's median site
+                m = persistence_model(sites_c, curves_c, label)
+                sc = score(m, sites, curves, label)
+                scores.append({"year": y, "split": split, "type": label,
+                               "model": "persistence (calibration-year median)", **sc})
             g = sites[sites["dc_type"] == label]
             rows.append({"year": y, "type": label, "source": f"UKPN median (n={len(g)})",
                          **{k: g[k].median() for k in SCALARS}})
@@ -456,7 +492,8 @@ def main(argv=None):
     print("\n", comp[show].round(4).to_string(index=False))
     print("\n", sc[["year", "split", "type", "model", "h1_phase_data", "h1_phase_model",
                     "h1_amp_data", "h1_amp_model", "r_daily", "r_dow", "r_month",
-                    "rmse_daily_pct"]].round(3).to_string(index=False))
+                    "rmse_daily_pct", "rmse_flat_pct", "skill_vs_flat", "rmse_site_median_pct",
+                    "rmse_site_floor_pct"]].round(3).to_string(index=False))
     print("\n", sc[["year", "type", "model", "err_resid_sd", "err_step_sd", "err_tau_h",
                     "err_slope_above"]].round(1).to_string(index=False))
     print("\nCalibrated presets:", json.dumps(presets_json, indent=1))
@@ -474,8 +511,8 @@ def plot(data, model_curves, a, path):
     fig.suptitle(f"DCEM vs UKPN, test year {y} (model calibrated on {a.calib_year})", fontsize=12)
     x = np.arange(HH) / 2 + 0.25
     styles = {"April 2025 model": dict(color="grey", ls=":"),
-              "v0.1 pre-UKPN": dict(color="k", ls="--", lw=1),
-              "v0.1 calibrated": dict(color="C3", lw=2)}
+              "DCEM uncalibrated": dict(color="k", ls="--", lw=1),
+              "DCEM calibrated": dict(color="C3", lw=2)}
     for col, label in enumerate(TYPES):
         names = sites.loc[sites["dc_type"] == label, "site"]
         P = np.array([curves[n]["_profile"] for n in names])
@@ -508,7 +545,7 @@ def plot(data, model_curves, a, path):
     for label, c in (("Enterprise", "C0"), ("Co-located", "C1")):
         v = sites.loc[sites["dc_type"] == label, "resid_sd"]
         a3.hist(v, bins=np.linspace(0, 0.2, 41), alpha=0.5, color=c, label=f"UKPN {label}")
-        m = model_curves[(y, label, "v0.1 calibrated")]
+        m = model_curves[(y, label, "DCEM calibrated")]
         a3.axvline(m["resid_sd"], color=c, lw=2, label=f"calibrated {label}")
         m0 = model_curves[(y, label, "April 2025 model")]
         a3.axvline(m0["resid_sd"], color=c, ls=":", label=f"April model {label}")
@@ -518,6 +555,35 @@ def plot(data, model_curves, a, path):
         axx.legend(fontsize=7)
     fig.savefig(path, dpi=150)
     plt.close(fig)
+# ── Site-to-site spread (for DCParams.variability) ─────────────────────────
+
+def calibrate_spread(raw=None, year: int = 2024, quantiles=(0.25, 0.75)) -> dict:
+    """
+    Noise parameters and daily-amplitude scale that reproduce the 25th and 75th
+    percentile UKPN sites of each type (variability='low' / 'high').
+    Shape and cooling stay at the median calibration.
+    """
+    raw = load_ukpn(None) if raw is None else raw
+    daily_t = daily_temperature([year])
+    sites, curves, _ = site_metrics(raw, year, daily_t)
+    _, weather = model_metrics(DCParams(), year, daily_t)
+    out = {}
+    for label, preset in TYPES.items():
+        g = sites[sites["dc_type"] == label]
+        amp = np.hypot(g["a1"], g["b1"])
+        med = target_for(sites, curves, label)
+        base = DCParams(dc_type=preset).resolved()
+        out[preset] = {}
+        for name, q in zip(("low", "high"), quantiles):
+            tgt = dict(med)
+            for k in ("resid_sd", "step_sd", "tau_h"):
+                tgt[k] = float(g[k].quantile(q))
+            p = calibrate(tgt, base, year, daily_t, weather)
+            out[preset][name] = {"noise_sd": round(p.noise_sd, 5), "noise_tau_h": round(p.noise_tau_h, 3),
+                                 "white_sd": round(p.white_sd, 5),
+                                 "shape_scale": round(float(amp.quantile(q) / amp.median()), 3)}
+    return out
+
 
 
 if __name__ == "__main__":

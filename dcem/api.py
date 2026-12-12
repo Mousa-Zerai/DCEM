@@ -28,9 +28,52 @@ class Result:
         return self.metadata["timestep_hours"]
 
     def save(self, output_dir=".", csv=True, excel=False, plots=False,
-             stem: str | None = None) -> dict:
+             stem: str | None = None, vhp: bool = False) -> dict:
         from .io import save_result
-        return save_result(self, output_dir, csv=csv, excel=excel, plots=plots, stem=stem)
+        return save_result(self, output_dir, csv=csv, excel=excel, plots=plots, stem=stem,
+                           vhp=vhp)
+
+    def vhp_table(self) -> pd.DataFrame:
+        """
+        The data centre as a heat source for a Virtual Heat Plant / heat-network optimiser.
+
+        Unlike ``used_heat_kw`` (heat already dispatched against one demand series),
+        these columns describe what the source *can* supply in each step, so an
+        optimiser can dispatch it against storage, other plants and prices:
+
+        ``heat_available_source_kw``   data-centre heat at the source temperature
+        ``heat_source_temp_c``         its temperature
+        ``heat_available_supply_kw``   heat deliverable at network supply temperature
+                                       (through the heat pump if one is set, capped by
+                                       ``hp_capacity_kw``); equals the source heat for
+                                       direct use
+        ``supply_temp_c``, ``hp_cop``  network supply temperature and heat-pump COP
+        ``hp_electricity_per_heat``    heat-pump electricity per kWh delivered (1/COP)
+        ``dc_electricity_kw``          data-centre electricity (facility meter, no heat pump)
+        ``outdoor_temp_c``             weather
+        All power columns are kW means over the step; timestamps are UTC step starts.
+        """
+        df = self.profile
+        p = self.metadata["params"]
+        rec = df["recoverable_heat_kw"].to_numpy()
+        out = pd.DataFrame({
+            "datetime_utc": df["datetime"],
+            "dc_electricity_kw": df["total_load_kw"],
+            "outdoor_temp_c": df["outdoor_temp_c"],
+            "heat_available_source_kw": rec,
+            "heat_source_temp_c": float(p["source_temp_c"]),
+        })
+        if "hp_cop" in df:
+            cop = df["hp_cop"].to_numpy(float)
+            lifted = np.isfinite(cop)
+            out["supply_temp_c"] = df["hp_supply_temp_c"].to_numpy()
+            out["hp_cop"] = cop
+            out["hp_electricity_per_heat"] = np.where(lifted, 1.0 / np.where(lifted, cop, 1.0), 0.0)
+            # model.heat_pump has already applied the lift and the capacity cap
+            out["heat_available_supply_kw"] = df["delivered_heat_kw"].to_numpy()
+        else:
+            out["heat_available_supply_kw"] = rec
+        return out
 
 
 def simulate(location: str | Location | None = None, year: int = 2024,
@@ -152,3 +195,72 @@ def summary_table(results: dict[str, Result]) -> pd.DataFrame:
             "peak_recoverable_kw": s["peak_recoverable_kw"],
         })
     return pd.DataFrame(rows)
+
+
+@dataclass
+class Ensemble:
+    """Several runs of the same site that differ only in the load noise (and spread)."""
+    members: list
+    bands: pd.DataFrame
+    summaries: pd.DataFrame
+
+    def summary_quantiles(self, q=(0.1, 0.5, 0.9)) -> pd.DataFrame:
+        """Quantiles of the annual metrics across members (rows: metric)."""
+        num = self.summaries.select_dtypes("number")
+        return num.quantile(list(q)).T
+
+
+ENSEMBLE_COLUMNS = ("total_load_kw", "it_load_kw", "cooling_load_kw", "recoverable_heat_kw")
+
+
+def simulate_ensemble(location: str | Location | None = None, year: int = 2024,
+                      timestep_hours: float = 1.0, params: DCParams | None = None,
+                      n: int = 20, spread: bool = False,
+                      columns=ENSEMBLE_COLUMNS, quantiles=(0.1, 0.5, 0.9),
+                      keep_members: bool = False, **kwargs) -> Ensemble:
+    """
+    Run ``n`` members of one site with different load-noise seeds, on the same weather.
+
+    DCEM's load noise is stochastic, so one run is one plausible year. An ensemble
+    gives the spread a planner or a stochastic optimiser needs (peak demand, heat in a
+    given hour). ``spread=True`` also cycles the members through the site-variability
+    presets (low / median / high, calibrated types only), so the bands cover the
+    difference between real sites as well as noise within one site.
+
+    Returns an :class:`Ensemble`: ``bands`` has one column per (column, quantile),
+    e.g. ``("total_load_kw", 0.9)``; ``summaries`` has one row of annual metrics per
+    member.
+    """
+    from dataclasses import replace
+    if n < 2:
+        raise ValueError("n must be at least 2")
+    params = params or DCParams()
+    if kwargs:
+        own = {k: kwargs.pop(k) for k in list(kwargs) if k in DCParams.__dataclass_fields__}
+        if own:
+            params = replace(params, **own)
+    if spread:
+        from .model import DC_VARIABILITY
+        if params.dc_type not in DC_VARIABILITY:
+            raise ValueError(f"spread=True needs a calibrated dc_type {sorted(DC_VARIABILITY)}")
+        levels = ("low", "median", "high")
+    else:
+        levels = (params.variability,)
+    first = simulate(location, year, timestep_hours,
+                     replace(params, variability=levels[0]), **kwargs)
+    kwargs = {k: v for k, v in kwargs.items() if k not in ("lat", "lon")}
+    kwargs["weather"] = first.weather
+    runs = [first]
+    for i in range(1, n):
+        p = replace(params, seed=params.seed + i, variability=levels[i % len(levels)])
+        runs.append(simulate(first.location, year, timestep_hours, p, **kwargs))
+    cols = [c for c in columns if c in first.profile]
+    stack = {c: np.column_stack([r.profile[c].to_numpy() for r in runs]) for c in cols}
+    bands = pd.DataFrame(
+        {(c, q): np.quantile(stack[c], q, axis=1) for c in cols for q in quantiles},
+        index=pd.DatetimeIndex(first.profile["datetime"]))
+    bands.columns = pd.MultiIndex.from_tuples(bands.columns, names=["column", "quantile"])
+    summaries = pd.DataFrame([{"seed": r.metadata["params"]["seed"],
+                               "variability": r.metadata["params"]["variability"],
+                               **r.summary} for r in runs])
+    return Ensemble(runs if keep_members else [], bands, summaries)

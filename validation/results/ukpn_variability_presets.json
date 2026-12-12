@@ -1,0 +1,30 @@
+{
+  "enterprise": {
+    "low": {
+      "noise_sd": 0.02227,
+      "noise_tau_h": 3.937,
+      "white_sd": 0.00405,
+      "shape_scale": 0.87
+    },
+    "high": {
+      "noise_sd": 0.06846,
+      "noise_tau_h": 12.87,
+      "white_sd": 0.0279,
+      "shape_scale": 1.657
+    }
+  },
+  "colocation": {
+    "low": {
+      "noise_sd": 0.01463,
+      "noise_tau_h": 1.185,
+      "white_sd": 0.0,
+      "shape_scale": 0.751
+    },
+    "high": {
+      "noise_sd": 0.04348,
+      "noise_tau_h": 10.595,
+      "white_sd": 0.01692,
+      "shape_scale": 1.572
+    }
+  }
+}
