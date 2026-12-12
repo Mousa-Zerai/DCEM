@@ -5,7 +5,7 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "dcem"
 dynamic = ["version"]
-description = "Data Centre Energy Model: hourly/half-hourly data centre electricity demand, PUE and recoverable waste heat driven by ERA5 weather"
+description = "Data Centre Energy Model: semi-empirical hourly/half-hourly data centre electricity demand, PUE and recoverable waste heat, driven by ERA5 weather and calibrated to UK metered data"
 readme = "README.md"
 license = "MIT"
 license-files = ["LICENSE"]

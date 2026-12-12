@@ -183,7 +183,7 @@ See [`validation/`](validation/README.md).
 
 - **Weather input**: ERA5 vs 8 Met Office stations in Scotland (2015–2024), monthly mean
   bias +0.43 °C, RMSE 0.78 °C, r = 0.988.
-- **Electricity demand**: UK Power Networks metered data from 82–83 data centres. Calibrated
+- **Electricity demand**: UK Power Networks metered data from 82 data centres (83 in the 2025 test year). Calibrated
   on 2024, tested on 2025: whole-site daily profile within 0.34 % RMSE (co-located) and
   0.71 % (enterprise); day-of-week r = 0.90–0.96; seasonal r = 0.86–0.93; short-term
   variability within 8–21 %.
