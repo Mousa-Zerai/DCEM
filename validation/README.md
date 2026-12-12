@@ -89,7 +89,7 @@ compared with two naive baselines and with the spread between individual sites:
 | Persistence / DCEM: day-of-week r | 0.93 / **0.96** | 0.92 / 0.90 |
 | Persistence / DCEM: monthly (detrended) r | 0.91 / **0.93** | 0.84 / **0.86** |
 | One individual site: persistence / DCEM | 0.96 % / **0.93 %** | 2.70 % / 2.66 % |
-| Floor: individual sites vs their own group's median curve | 1.02 % | 2.33 % |
+| Site-to-site spread: individual sites vs their own group's median curve | 1.02 % | 2.33 % |
 
 * Both earlier models were **worse than a flat profile** (negative skill); after calibration DCEM
   removes 81 % (co-located) and 66 % (enterprise) of the flat profile's error.
@@ -97,12 +97,18 @@ compared with two naive baselines and with the spread between individual sites:
   pattern because it responds to the test year's weather. Persistence cannot be used for other
   locations, years or sizes, or for cooling, PUE and heat.
 * The median-curve RMSE (0.34 %) describes the *typical* UK site. For one particular site the
-  error is about 0.9 % (co-located) and 2.7 % (enterprise), close to the floor set by how much
-  individual sites differ from their group: no single profile can do better without that site's
-  own data. Report both numbers.
+  error is about 0.9 % (co-located) and 2.7 % (enterprise), the same size as the spread of
+  individual sites around their group's median curve (1.0 % and 2.3 %). This spread is a
+  reference, not a strict floor: a profile with a slightly smaller daily swing than the median
+  curve can sit closer to the average site, as DCEM does for co-located sites. Without a site's
+  own data, no single profile can be expected to do much better. Report both numbers.
+* DCEM's daily swing is smaller than that of the typical *individual* site (first-harmonic
+  amplitude −25 % co-located, −58 % enterprise; the persistence baseline shows the same), because
+  the median curve averages out sites whose peaks fall at different times. Use
+  `variability="high"` when the size of the daily swing matters, e.g. for peak or flexibility studies.
 
 Columns in `results/ukpn_scores.csv`: `rmse_flat_pct`, `skill_vs_flat` (1 − RMSE / RMSE of the flat
-profile), `rmse_site_median_pct`, `rmse_site_floor_pct`.
+profile), `rmse_site_median_pct`, `rmse_site_floor_pct` (the site-to-site spread above; the name is kept for compatibility).
 
 ### Notes for interpretation
 * The hour of the maximum is not a robust timing metric: the top of the median profile is a
@@ -215,14 +221,17 @@ percentile] over splits:
 | | | persistence | 0.92 [0.62, 2.09] | 0.57 [0.33, 0.67] | 2.34 [1.81, 2.94] | 0.68 [0.22, 0.83] |
 
 Persistence = the calibration half's own median site (2024), used unchanged. The site-to-site
-floor for one site on unseen sites in the unseen year is 0.92 % (co-located) and 2.28 %
+spread for one site on unseen sites in the unseen year is 0.92 % (co-located) and 2.28 %
 (enterprise). Noise metrics (`err_resid_sd`, `err_step_sd`, `err_tau_h`) are in
 `results/ukpn_crossval_summary.csv`; the model's drift is slightly shorter-lived than the data's
 (correlation time about −18 %).
 
 When the year changes, DCEM beats persistence for both types, most clearly in the seasonal
-pattern (monthly r 0.93 vs 0.89 co-located, 0.79 vs 0.68 enterprise), and its error for a single
-unseen site is at the site-to-site floor. Within the same year persistence is slightly better on
+pattern (monthly r 0.93 vs 0.89 co-located, 0.79 vs 0.68 enterprise). Compared split by split
+(the same 30 splits), DCEM has the lower median-curve RMSE in 83 % of co-located and 63 % of
+enterprise splits, and the higher monthly r in 77 % and 63 %. For a single unseen site the two are
+level (DCEM better in 50 % and 53 % of splits): its per-site error is at the site-to-site spread,
+where any single profile ends up. Within the same year persistence is slightly better on
 shape and weekly pattern, as expected: it uses that year's own data, which DCEM never sees.
 
 The co-located calibration (66 sites) transfers to unseen sites with little loss of accuracy. The

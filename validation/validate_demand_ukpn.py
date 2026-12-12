@@ -359,7 +359,8 @@ def score(model: dict, sites: pd.DataFrame, curves: dict, label: str) -> dict:
     # Baselines and per-site view. The daily swing is only a few per cent, so a small
     # RMSE alone says little: compare with a flat profile (no daily cycle at all), and
     # with how far individual sites sit from their own group's median curve (the
-    # floor for any single-profile model of one unknown site).
+    # site-to-site spread: a reference level for any single-profile model of one unknown
+    # site, not a strict floor; 'rmse_site_floor_pct' keeps its name for compatibility).
     rmse_flat = float(np.sqrt(np.nanmean((prof - 1.0) ** 2)) * 100)
     site_vs_model = [np.sqrt(np.nanmean((curves[n]["_profile"] - model["_profile"]) ** 2)) * 100
                      for n in names]

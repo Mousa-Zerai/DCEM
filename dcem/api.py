@@ -69,8 +69,14 @@ class Result:
             out["supply_temp_c"] = df["hp_supply_temp_c"].to_numpy()
             out["hp_cop"] = cop
             out["hp_electricity_per_heat"] = np.where(lifted, 1.0 / np.where(lifted, cop, 1.0), 0.0)
-            # model.heat_pump has already applied the lift and the capacity cap
-            out["heat_available_supply_kw"] = df["delivered_heat_kw"].to_numpy()
+            # Availability, not dispatch: with a heat demand, delivered_heat_kw is
+            # overwritten by the heat actually used, so recompute the heat-pump output
+            # from the source heat (lift, then the capacity cap, as in model.heat_pump).
+            safe = np.where(lifted, cop, 2.0)
+            avail = np.where(lifted, rec * safe / (safe - 1.0), rec)
+            if p.get("hp_capacity_kw") is not None:
+                avail = np.minimum(avail, p["hp_capacity_kw"])
+            out["heat_available_supply_kw"] = avail
         else:
             out["heat_available_supply_kw"] = rec
         return out

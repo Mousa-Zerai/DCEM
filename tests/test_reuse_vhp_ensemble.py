@@ -182,3 +182,14 @@ def test_white_noise_consistent_across_time_steps():
     h = utilisation_profile(year_index(2023, 1.0), p)
     assert np.std(hh) == pytest.approx(0.02, rel=0.03)
     assert np.std(h) == pytest.approx(np.std(hh.reshape(-1, 2).mean(axis=1)), rel=0.03)
+
+
+def test_vhp_table_is_availability_not_dispatch():
+    """A heat demand must not change what the site can supply (it only changes dispatch)."""
+    kw = dict(it_capacity_kw=10_000, hp_supply_curve=(-5, 80, 15, 65), hp_capacity_kw=4_000)
+    free = run(**kw).vhp_table()
+    tied = run(**kw, heat_demand_mwh=10_000)
+    v = tied.vhp_table()
+    np.testing.assert_allclose(v["heat_available_supply_kw"], free["heat_available_supply_kw"])
+    assert (v["heat_available_supply_kw"] >= tied.profile["used_heat_kw"] - 1e-9).all()
+    assert v["heat_available_supply_kw"].sum() > tied.profile["used_heat_kw"].sum()
