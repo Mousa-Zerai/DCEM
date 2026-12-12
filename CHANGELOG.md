@@ -2,6 +2,33 @@
 
 ## 0.3.0
 
+### From review (December 2026)
+- **Energy-reuse KPIs**: `summary["erf"]` (ISO/IEC 30134-6, as reported under the EU EED) and
+  `summary["ere"]` with a heat demand, `erf_potential` always. New column
+  `source_heat_used_kw` (data-centre heat taken by the network); `used_heat_kw` is unchanged
+  (heat at network temperature, including heat-pump electricity).
+- **VHP hand-off**: `Result.vhp_table()`, `Result.save(vhp=True)` and CLI `--vhp` write the heat
+  the site *can* supply per step (source and supply side, COP), not heat already dispatched.
+- **Ensembles**: `simulate_ensemble(n=..., spread=...)` returns P10/P50/P90 bands and per-member
+  annual summaries on shared weather.
+- **Heat-pump capacity** now caps delivered heat with or without a heat demand (was ignored
+  without one, with a warning); CLI `--hp-capacity`.
+- **Fixed**: white noise is defined on half-hour means and now scales with √(0.5/Δt), so hourly
+  runs no longer carry half-hourly noise (√2 too much). Half-hourly results are unchanged.
+- More input checks (`hp_supply_curve` order and length, heat fractions, heat-pump efficiency
+  and capacity, `u_min`/`u_max`).
+- Validation: flat-profile and persistence baselines, skill score and per-site RMSE in
+  `validate_demand_ukpn.py` and `crossval_sites_ukpn.py`.
+- Sensitivity analysis: wider, sourced ranges; network demand as an input; Sobol indices
+  (`--method sobol`, SALib); convergence check; heat-use figure; `--synthetic` smoke test.
+- `docs/assumptions.md`: every parameter with default, range, status and evidence.
+- README: scope and limitations section. 101 offline tests, coverage 96 %.
+- Validation rerun with these changes (see `validation/README.md`): on unseen sites in an unseen
+  year DCEM beats a persistence baseline (co-located 0.34 % vs 0.42 % daily RMSE; monthly r 0.93
+  vs 0.89), and its error for one site (0.89 %) is at the site-to-site floor (0.92 %). Sobol and
+  rank regression agree: heat use is driven mainly by network size, ERF by the recovery fraction.
+  Calibrated model labelled "DCEM calibrated" (was "v0.1 calibrated").
+
 ### Validation
 - Transfer to unseen sites: 30 random 50/50 splits of the UKPN sites. Co-located: 0.34 %
   daily-profile RMSE on unseen sites in an unseen year (10–90 %: 0.22–0.49 %); enterprise

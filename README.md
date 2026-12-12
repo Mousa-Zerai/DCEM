@@ -27,6 +27,12 @@ Developed as part of Virtual Heat Plant research at the University of Edinburgh.
   district-heating temperature with its electricity use, and a **district-heating demand limit**
   (your demand series, or a built-in degree-hour generator) so only heat the network can take
   is counted as used.
+- **Energy-reuse KPIs**: ERF (ISO/IEC 30134-6, as reported under the EU Energy Efficiency
+  Directive) and ERE, from the heat the network actually takes.
+- **VHP hand-off**: `r.vhp_table()` / `--vhp` gives the heat the site *can* supply each step
+  (at source and at network temperature, with the heat-pump COP), ready for an optimiser.
+- **Ensembles**: `simulate_ensemble()` runs many load-noise realisations (and optionally the
+  low/median/high site spread) on the same weather and returns P10/P50/P90 bands.
 - **Your own data**: pass a measured IT power series (`it_kw=`) instead of the synthetic profile.
 - **Outputs**: CSV, Excel, JSON metadata, figures; summary tables across many locations.
 
@@ -97,7 +103,16 @@ table = summary_table(simulate_group("ESES", 2024, 0.5))
 # district-heating demand limit: 10 MW IT site, 40 GWh/yr network, heat pump to 70 °C
 r = simulate("East Lothian", 2024, 1.0, it_capacity_kw=10_000, hp_supply_temp_c=70,
              heat_demand_mwh=40_000)
-r.summary["recovered_heat_used_fraction"], r.summary["used_heat_mwh"]
+r.summary["recovered_heat_used_fraction"], r.summary["erf"]
+
+# heat the site can supply each hour, for a VHP / heat-network optimiser
+vhp = r.vhp_table()                     # or r.save("results", vhp=True)
+
+# 50 noise realisations plus the spread between real sites: P10/P50/P90 bands
+from dcem import simulate_ensemble
+e = simulate_ensemble("East Lothian", 2024, 0.5, n=50, spread=True, it_capacity_kw=10_000)
+e.bands["total_load_kw"][0.9]          # P90 half-hourly demand
+e.summary_quantiles().loc["peak_total_kw"]
 ```
 
 **Edit-and-run script**: open `run_dcem.py`, edit the CONFIG block, run
@@ -128,10 +143,14 @@ At each time step (UTC):
    at ~25 °C (air), ~45 °C (liquid) or ~50 °C (immersion). The 0.10 and 0.40 are design
    assumptions (ranges 0–0.3 and 0.3–0.9): set them per site.
 7. **Heat pump (optional)** `COP = η·T_sup/(T_sup − T_src)` (K, η = 0.5),
-   `P_hp = Q_r/(COP − 1)`, delivered heat `Q_r + P_hp`. The supply temperature is fixed
-   (`hp_supply_temp_c`) or weather-compensated (`hp_supply_curve`), so the COP varies with
-   outdoor temperature.
-8. **District-heating demand (optional)** used heat = min(available, demand) in every step.
+   `P_hp = Q_r/(COP − 1)`, delivered heat `Q_r + P_hp`, capped by `hp_capacity_kw`. The supply
+   temperature is fixed (`hp_supply_temp_c`) or weather-compensated (`hp_supply_curve`), so the
+   COP varies with outdoor temperature.
+8. **District-heating demand (optional)** used heat = min(available, demand) in every step;
+   `source_heat_used_kw` is the data-centre heat this takes, and gives the ERF.
+
+Every parameter, its default, the range used in the sensitivity analysis and the evidence
+behind it is listed in [`docs/assumptions.md`](docs/assumptions.md).
 
 The daily shape, weekly profile, noise and cooling response of the `colocation` and
 `enterprise` presets are calibrated to UK Power Networks metered data (2024) and tested on
@@ -151,7 +170,10 @@ All parameters are in `dcem.DCParams`; workload presets in `dcem.DC_TYPES`.
 | `waste_heat_kw`, `recoverable_heat_kw` | kW | heat |
 | `actual_pue` | – | instantaneous PUE |
 | `hp_supply_temp_c`, `hp_cop`, `hp_electricity_kw`, `delivered_heat_kw`, `total_load_with_hp_kw` | °C, –, kW | only with a heat pump |
-| `heat_demand_kw`, `used_heat_kw`, `unmet_demand_kw`, `surplus_heat_kw` | kW | only with a heat demand |
+| `heat_demand_kw`, `used_heat_kw`, `source_heat_used_kw`, `unmet_demand_kw`, `surplus_heat_kw` | kW | only with a heat demand; `used_heat_kw` is at network temperature and includes heat-pump electricity, `source_heat_used_kw` is the data-centre heat taken |
+
+Annual summary (`r.summary`) adds energy totals, annual and min/max PUE, peak demand, heat
+totals, and the energy-reuse KPIs `erf`, `ere` (with a heat demand) and `erf_potential`.
 
 Multiply kW by the step length (h) for kWh.
 
@@ -169,12 +191,31 @@ See [`validation/`](validation/README.md).
   calibration, in a later year, 0.34 % RMSE (10–90 %: 0.22–0.49 %). The enterprise preset (16
   sites) transfers less well: 0.82 % (0.59–2.06 %); use `variability="low"` / `"high"` to show
   the range.
-- **Sensitivity analysis** (1,000-run Latin hypercube): electricity and PUE are driven by the
-  user's PUE and utilisation; heat outputs by the heat recovery fraction (an assumption) and,
-  for the heat pump, by its efficiency and source temperature.
+- **Sensitivity analysis** (Latin hypercube with rank regression, and Sobol indices): electricity
+  and PUE are driven by the user's PUE and utilisation; recoverable heat by utilisation and the
+  heat recovery fraction (an assumption); the share of heat actually used by the size of the heat
+  network relative to the source; the heat pump by its efficiency and source temperature.
 - **Heat use**: against published schemes. Espoo: 82 % of recovered heat used (published
   ~75 %); Stockholm: all heat used in 7 months (published: 8 coldest months).
 - **Cooling and IT/cooling split**: NREL ESIF data centre (script ready; awaiting data).
+
+## Scope and limitations
+
+DCEM is **semi-empirical**: an energy-balance structure (IT → cooling → infrastructure → heat)
+whose load shape, variability and cooling-temperature response are calibrated to whole-site
+metered data. What that does and does not cover:
+
+- Validated: the *shape* of whole-site demand (daily, weekly, seasonal, temperature response,
+  variability) for UK colocation and enterprise sites, on sites and a year not used for
+  calibration. Not validated: the absolute level (set by your PUE and utilisation inputs), the
+  IT/cooling split, and other countries' operating patterns.
+- The heat-side parameters (`recovery_fraction`, `cooling_heat_fraction`, source temperature) are
+  design assumptions; set them from the site where possible.
+- The `cloud`, `ai_training` and `hpc` presets are literature-based and not validated.
+  Large AI-training sites can swing by tens of per cent within seconds to minutes; DCEM's
+  half-hourly means do not represent that.
+- The district-heating demand generator is for screening; pass a real demand series for
+  network studies.
 
 ## Tests
 
