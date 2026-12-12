@@ -59,3 +59,29 @@ def test_esif_pipeline(tmp_path):
                                    h_wb["t_base_c"], h_wb["slope_above_rel"], h_wb["slope_below_rel"])
     assert pred["test"]["overhead_r2"] > 0.95
     assert abs(pred["test"]["overhead_bias_pct"]) < 2
+
+
+def test_published_file_format(tmp_path):
+    """Real files: outdoor_* names, 'ere' column, junk 'energy_reuse', 1970 rows, UTC."""
+    p, w = _fake(tmp_path)
+    pw, wx = pd.read_parquet(p), pd.read_parquet(w)
+    utc = lambda d: d["ts"].dt.tz_localize("America/Denver", ambiguous="NaT",  # noqa: E731
+                                           nonexistent="shift_forward").dt.tz_convert("UTC").dt.tz_localize(None)
+    pw["ts"], wx["ts"] = utc(pw), utc(wx)
+    pw = pw.rename(columns={"energy_reuse": "ere"}).assign(energy_reuse=-4.0, tags=None)
+    wx = wx.rename(columns={"outside_air_temp": "outdoor_air_temp",
+                            "outside_air_humidity": "outdoor_air_humidity"}).assign(unit="outside", tags=None)
+    wx.loc[wx.index[0], "ts"] = pd.Timestamp("1970-01-01")
+    p2, w2 = tmp_path / "real_PUE.parquet", tmp_path / "real_outside.parquet"
+    pw.dropna(subset=["ts"]).to_parquet(p2)
+    wx.dropna(subset=["ts"]).to_parquet(w2)
+    df = ve.load(p2, w2)                                 # default tz is UTC
+    assert df.index.min().year >= 2023
+    assert df.attrs["temp_unit"].startswith("F")
+    reuse, _ = ve.heat_reuse(df)                         # from 'ere', not the junk column
+    assert reuse["reuse_winter_share_DJF"] == pytest.approx(0.35, abs=0.01)
+    by_year = ve.heat_reuse_by_year(df)
+    assert list(by_year.index) == [2023, 2024] and (by_year["reuse_share_of_it"] > 0).all()
+    only = ve.load(p2, w2, years=ve.parse_years("2024"))
+    assert set(only.index.year) == {2024}
+    assert ve.parse_years("2017-2019,2022") == [2017, 2018, 2019, 2022]
