@@ -15,7 +15,7 @@ Quick start
 
 __version__ = "0.3.0"
 
-from .api import Result, simulate, simulate_group, summary_table  # noqa: E402
+from .api import Ensemble, Result, simulate, simulate_ensemble, simulate_group, summary_table  # noqa: E402
 from .locations import GROUP_DESCRIPTIONS, Location, list_locations, resolve_location  # noqa: E402
 from .model import (  # noqa: E402
     COOLING_TECH,
@@ -23,14 +23,15 @@ from .model import (  # noqa: E402
     DC_VARIABILITY,
     DCParams,
     annual_summary,
+    reuse_kpis,
     simulate_profile,
 )
 from .weather import WeatherData, get_weather  # noqa: E402
 
 __all__ = [
-    "simulate", "simulate_group", "summary_table", "Result",
+    "simulate", "simulate_group", "simulate_ensemble", "summary_table", "Result", "Ensemble",
     "DCParams", "DC_TYPES", "DC_VARIABILITY", "COOLING_TECH",
-    "simulate_profile", "annual_summary",
+    "simulate_profile", "annual_summary", "reuse_kpis",
     "Location", "list_locations", "resolve_location", "GROUP_DESCRIPTIONS",
     "get_weather", "WeatherData", "__version__",
 ]
