@@ -85,3 +85,43 @@ def test_published_file_format(tmp_path):
     only = ve.load(p2, w2, years=ve.parse_years("2024"))
     assert set(only.index.year) == {2024}
     assert ve.parse_years("2017-2019,2022") == [2017, 2018, 2019, 2022]
+
+
+def test_hinge_baselines_and_bootstrap(tmp_path):
+    """The hinge beats a straight line when a threshold exists; bootstrap brackets it."""
+    p, w = _fake(tmp_path)
+    df = ve.load(p, w, tz="America/Denver")
+    cool, _ = ve.overhead_columns(df)
+    y = cool / df["it_power_kw"]
+    h = ve.hinge_fit(df["t_wb"], y)
+    assert h["r2_gain_over_linear"] > 0.05
+    b = ve.hinge_bootstrap(df["t_wb"], y, df.index.year * 100 + df.index.month, n_boot=20)
+    assert b["t_base_p05"] <= 8.0 <= b["t_base_p95"]
+    # pure noise: tiny R², and the hinge hardly beats a straight line
+    rng = np.random.default_rng(1)
+    hn = ve.hinge_fit(df["t_wb"], 0.03 + rng.normal(0, 0.005, len(df)))
+    assert hn["r2"] < 0.01 and hn["r2_gain_over_linear"] < 0.01
+
+
+def test_driven_prediction_reports_persistence(tmp_path):
+    p, w = _fake(tmp_path)
+    df = ve.load(p, w, tz="America/Denver")
+    d0, d1 = df[df.index.year == 2023], df[df.index.year == 2024]
+    cool, _ = ve.overhead_columns(d0)
+    h = ve.hinge_fit(d0["t_wb"], cool / d0["it_power_kw"])        # fit year only
+    pred, _ = ve.driven_prediction(d0, d1, "t_wb", h["t_base_c"], h["slope_above_rel"],
+                                   h["slope_below_rel"])
+    t = pred["test"]
+    for k in ("annual_pue_persistence", "overhead_bias_persistence_pct", "overhead_r2_persistence"):
+        assert k in t
+    # with a real weather-driven overhead, DCEM beats the constant-ratio baseline hour by hour
+    assert t["overhead_r2"] > t["overhead_r2_persistence"]
+
+
+def test_month_by_year_and_absolute_reuse(tmp_path):
+    p, w = _fake(tmp_path)
+    df = ve.load(p, w, tz="America/Denver")
+    m = ve.heat_reuse_month_by_year(df)
+    assert list(m.index) == [2023, 2024] and m.shape[1] == 12
+    assert m.loc[2023, 1] == pytest.approx(0.35, abs=0.01)
+    assert "mean_reuse_kw" in ve.heat_reuse_by_year(df)

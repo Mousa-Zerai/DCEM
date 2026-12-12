@@ -208,7 +208,9 @@ metered data. What that does and does not cover:
 - Validated: the *shape* of whole-site demand (daily, weekly, seasonal, temperature response,
   variability) for UK colocation and enterprise sites, on sites and a year not used for
   calibration. Not validated: the absolute level (set by your PUE and utilisation inputs), the
-  IT/cooling split, and other countries' operating patterns.
+  IT/cooling split at air-cooled sites, and other countries' operating patterns. One sub-metered,
+  liquid-cooled HPC site (NREL ESIF) closes DCEM's energy balance and gives measured heat reuse,
+  but its overhead barely follows weather, so it does not test the cooling response.
 - The heat-side parameters (`recovery_fraction`, `cooling_heat_fraction`, source temperature) are
   design assumptions; set them from the site where possible.
 - The `cloud`, `ai_training` and `hpc` presets are literature-based and not validated.
