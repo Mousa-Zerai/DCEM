@@ -1,0 +1,14 @@
+input,low,high,default,note
+pue,1.15,1.7,1.4,"Free-cooling (reference) PUE. EU 2024 reporting: national averages 1.15-1.66, EU mean 1.36; Uptime 2025 global annual mean 1.54 (annual > free-cooling value)."
+base_utilization,0.25,0.85,0.65,Mean IT power / IT capacity. German register 2026: sites use ~35 % of connected capacity; UKPN import ratio 0.2-0.3; mature sites up to ~0.85.
+cooling_t_base_c,8.0,16.0,12.0,"Free-cooling threshold; UKPN hinge at 12 °C (daily mean); chiller-only plants switch earlier, economiser-rich plants later."
+cooling_slope_above,0.01,0.05,0.027,UKPN cross-validation: slope error -40 % to +110 % across splits.
+infra_share,0.1,0.3,0.2,"UPS, lighting, security as share of overhead at mean load."
+recovery_fraction,0.3,0.9,0.4,"Share of waste heat captured for reuse; retrofit air 0.3-0.5, chilled-water with full heat-pump sizing ~0.9."
+cooling_heat_fraction,0.0,0.3,0.1,Fans/pumps inside the captured loop; 0 (all outside) to 0.3.
+source_temp_c,18.0,32.0,25.0,"Air-cooled loop: H&M Stockholm ~20 °C, Meta Odense 27 °C, warm hot aisle ~32 °C."
+hp_carnot_efficiency,0.4,0.6,0.5,Large heat pumps 0.4-0.6 of Carnot.
+heat_demand_gwh,20.0,120.0,60.0,"Network annual demand; 10 MW site recovers ~10-50 GWh/yr, so this spans networks smaller and larger than the source."
+heat_base_temp_c,14.0,17.0,15.5,UK degree-day base 15.5 °C; 14-17 °C for building stock.
+dhw_share,0.1,0.3,0.15,Domestic hot water share of network demand.
+variability,0.0,1.0,0.5,25th / median / 75th percentile UKPN site.

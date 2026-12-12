@@ -441,8 +441,8 @@ def main(argv=None):
         sites, curves = data[y]
         split = "calibration" if y == a.calib_year else "test (out-of-sample)"
         variants = {"April 2025 model": ("legacy", None),
-                    "v0.1 pre-UKPN": ("default", None),
-                    "v0.1 calibrated": ("calibrated", None)}
+                    "DCEM uncalibrated": ("default", None),
+                    "DCEM calibrated": ("calibrated", None)}
         for label, preset in TYPES.items():
             for vname, (kind, _) in variants.items():
                 if kind == "legacy":
@@ -511,8 +511,8 @@ def plot(data, model_curves, a, path):
     fig.suptitle(f"DCEM vs UKPN, test year {y} (model calibrated on {a.calib_year})", fontsize=12)
     x = np.arange(HH) / 2 + 0.25
     styles = {"April 2025 model": dict(color="grey", ls=":"),
-              "v0.1 pre-UKPN": dict(color="k", ls="--", lw=1),
-              "v0.1 calibrated": dict(color="C3", lw=2)}
+              "DCEM uncalibrated": dict(color="k", ls="--", lw=1),
+              "DCEM calibrated": dict(color="C3", lw=2)}
     for col, label in enumerate(TYPES):
         names = sites.loc[sites["dc_type"] == label, "site"]
         P = np.array([curves[n]["_profile"] for n in names])
@@ -545,7 +545,7 @@ def plot(data, model_curves, a, path):
     for label, c in (("Enterprise", "C0"), ("Co-located", "C1")):
         v = sites.loc[sites["dc_type"] == label, "resid_sd"]
         a3.hist(v, bins=np.linspace(0, 0.2, 41), alpha=0.5, color=c, label=f"UKPN {label}")
-        m = model_curves[(y, label, "v0.1 calibrated")]
+        m = model_curves[(y, label, "DCEM calibrated")]
         a3.axvline(m["resid_sd"], color=c, lw=2, label=f"calibrated {label}")
         m0 = model_curves[(y, label, "April 2025 model")]
         a3.axvline(m0["resid_sd"], color=c, ls=":", label=f"April model {label}")
