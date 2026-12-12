@@ -21,7 +21,7 @@ Methods
 Ranges (see RANGE_NOTES): chosen to cover real sites, not just "± x %".
 
 Usage:  python validation/sensitivity_analysis.py --n 1000
-        python validation/sensitivity_analysis.py --method sobol --n 256
+        python validation/sensitivity_analysis.py --method sobol --n 1024
         python validation/sensitivity_analysis.py --n 100 --synthetic      (offline smoke test)
 Output: validation/results/sensitivity_*.csv, sensitivity_src.png, sensitivity_tornado.png,
         sensitivity_heat_use.png (and sensitivity_sobol.csv / .png with --method sobol)

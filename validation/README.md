@@ -266,7 +266,7 @@ variable as the 25th.
 
 ```bash
 python validation/sensitivity_analysis.py --n 1000                 # LHS + rank regression
-python validation/sensitivity_analysis.py --method sobol --n 256   # Sobol S1/ST (pip install SALib)
+python validation/sensitivity_analysis.py --method sobol --n 1024  # Sobol S1/ST (pip install SALib)
 ```
 
 Case: 10 MW (IT) colocation, City of Edinburgh, ERA5 2024, hourly, weather-compensated heat pump
@@ -274,17 +274,19 @@ Case: 10 MW (IT) colocation, City of Edinburgh, ERA5 2024, hourly, weather-compe
 Thirteen uncertain inputs, with ranges chosen to cover real sites; the range and reason for each
 are in `results/sensitivity_ranges.csv` and `docs/assumptions.md`. Two methods: a 1,000-run Latin
 hypercube with standardised rank regression coefficients (SRRC, rank R² 0.86–1.00), and Sobol
-indices (Saltelli sampling, 3,840 runs; S1 first-order, ST total, bootstrap 95 % intervals ±0.01–0.12).
+indices (Saltelli sampling, N = 1,024, 15,360 runs; S1 first-order, ST total, bootstrap 95 %
+intervals at most ±0.07). A first Sobol run with N = 256 gave the same ranking, with intervals up
+to ±0.13.
 
 | Output | Main drivers: SRRC (LHS) | Main drivers: Sobol ST |
 |---|---|---|
-| Total electricity | utilisation 0.93, PUE 0.31 | utilisation 0.88, PUE 0.15 |
+| Total electricity | utilisation 0.93, PUE 0.31 | utilisation 0.88, PUE 0.13 |
 | Annual PUE | PUE input 1.00; cooling threshold and slope < 0.06 | PUE input 1.00 |
-| Peak demand | utilisation 0.90, PUE 0.36, site variability 0.16 | utilisation 0.79, PUE 0.20, variability 0.04 |
-| Recoverable heat | utilisation 0.75, recovery fraction 0.65 | utilisation 0.56, recovery fraction 0.44 |
-| Data-centre heat used by the network | utilisation 0.63, recovery fraction 0.56, network demand 0.36 | utilisation 0.45, recovery fraction 0.33, network demand 0.24 |
-| **Share of recovered heat used** | **network demand 0.68**, utilisation −0.47, recovery fraction −0.41, heating base temperature 0.22, hot-water share 0.19 | **network demand 0.57**, utilisation 0.21, recovery fraction 0.18 |
-| **Energy reuse factor (ERF)** | **recovery fraction 0.73**, network demand 0.40, PUE −0.28, utilisation −0.27 | **recovery fraction 0.52**, network demand 0.26, PUE 0.11, utilisation 0.09 |
+| Peak demand | utilisation 0.90, PUE 0.36, site variability 0.16 | utilisation 0.80, PUE 0.17, variability 0.04 |
+| Recoverable heat | utilisation 0.75, recovery fraction 0.65 | utilisation 0.56, recovery fraction 0.48 |
+| Data-centre heat used by the network | utilisation 0.63, recovery fraction 0.56, network demand 0.36 | utilisation 0.46, recovery fraction 0.37, network demand 0.26 |
+| **Share of recovered heat used** | **network demand 0.68**, utilisation −0.47, recovery fraction −0.41, heating base temperature 0.22, hot-water share 0.19 | **network demand 0.59**, utilisation 0.22, recovery fraction 0.20 |
+| **Energy reuse factor (ERF)** | **recovery fraction 0.73**, network demand 0.40, PUE −0.28, utilisation −0.27 | **recovery fraction 0.58**, network demand 0.27, PUE 0.12, utilisation 0.10 |
 | Seasonal COP | Carnot efficiency 0.77, source temperature 0.59 | Carnot efficiency 0.61, source temperature 0.39 |
 
 Cooling threshold and slope, infrastructure share and cooling-heat share have Sobol ST ≤ 0.01 for
@@ -300,9 +302,10 @@ every output.
   decided on the network side.
 * The ERF is driven most by the recovery fraction, so measured heat-reuse data (§6) is the most
   valuable next validation.
-* Interactions are small: ST − S1 ≤ 0.08 for every input, and first-order effects explain about
-  81 % (ERF) to 87 % (share used) of the variance; the rest comes mostly from recovery fraction ×
-  network demand, because heat used is the minimum of supply and demand.
+* Interactions are small: ST − S1 ≤ 0.08 for every input (largest: network demand for the heat
+  used, 0.076), and inputs acting alone explain 90–100 % of the variance of every output (92 % for
+  the ERF, 93 % for the share of heat used). The rest comes mostly from recovery fraction × network
+  demand, because heat used is the minimum of supply and demand.
 * Convergence: SRRC from 250 and 500 runs differ from 1,000 runs by at most 0.06 and 0.03, and
   the top driver of every output is unchanged (`results/sensitivity_convergence.csv`).
 
