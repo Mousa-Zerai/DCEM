@@ -75,6 +75,24 @@ Full tables: `results/ukpn_scores.csv`, `results/ukpn_metrics_comparison.csv`; f
 `results/ukpn_validation_2024_2025.png`; calibrated values `results/ukpn_calibrated_presets.json`
 (copied into `dcem.DC_TYPES`).
 
+### Baselines (added after review; rerun the script to fill in)
+A daily swing of only a few per cent makes any small RMSE look good, so `ukpn_scores.csv` now
+also reports, for each model and type:
+
+| Column | Meaning |
+|---|---|
+| `rmse_flat_pct` | RMSE of a flat profile (no daily cycle) against the same median curve |
+| `skill_vs_flat` | 1 − RMSE / RMSE(flat): 0 = no better than flat, 1 = perfect |
+| `rmse_site_median_pct` | median over sites of the RMSE between each *individual* site and the model |
+| `rmse_site_floor_pct` | median over sites of the RMSE between each site and its group's median curve: the best any single profile can do for one unknown site |
+
+and a **persistence** row: the calibration year's median site used, unchanged, as the
+prediction for the test year. DCEM is calibrated to that same median, so on shape it should
+match persistence; what it adds is the weather response, other locations and years, the
+IT/cooling split and the heat side. Report the per-site numbers alongside the median-curve
+RMSE in the paper: the median-curve RMSE (0.34 %) describes the typical UK site, the per-site
+RMSE (≈ the floor) what a user should expect for one particular site.
+
 ### Notes for interpretation
 * The hour of the maximum is not a robust timing metric: the top of the median profile is a
   plateau 2–3.5 h wide. The first-harmonic phase is used instead.
@@ -152,23 +170,51 @@ scale for the 25th and 75th percentile sites of each type (`DCParams(variability
 `calibrate_spread()` in `validate_demand_ukpn.py`; the 75th-percentile site is 2–3 times as
 variable as the 25th.
 
-## 5. Global sensitivity analysis (done)
+## 5. Global sensitivity analysis (rerun needed after review changes)
 
-`python validation/sensitivity_analysis.py --n 1000`. Case: 10 MW (IT) colocation, City of
-Edinburgh, 2024, weather-compensated heat pump, 60 GWh/yr network. Twelve uncertain inputs sampled
-over plausible ranges (Latin hypercube); standardised rank regression coefficients (rank
-R² 0.95–1.00) and a one-at-a-time tornado (`results/sensitivity_*.csv`, `*.png`).
+```bash
+python validation/sensitivity_analysis.py --n 1000                 # LHS + rank regression
+python validation/sensitivity_analysis.py --method sobol --n 1024  # Sobol S1/ST (pip install SALib)
+```
+
+Case: 10 MW (IT) colocation, City of Edinburgh, ERA5 2024, hourly, weather-compensated heat pump.
+Thirteen uncertain inputs; ranges and the reason for each are written to
+`results/sensitivity_ranges.csv` (and `docs/assumptions.md`).
+
+Changes after review (December 2026), so the results committed for v0.3.0 are out of date until
+the script is rerun with ERA5:
+
+* **Ranges widened to cover real sites**: PUE 1.15–1.70 (EU national averages 1.15–1.66),
+  utilisation 0.25–0.85 (German register: ~35 % of capacity used on average), cooling slope
+  0.010–0.050 (cross-validation spread), source temperature 18–32 °C.
+* **Network demand is now an input** (20–120 GWh/yr) instead of fixed at 60 GWh. In an offline
+  smoke test it becomes the main driver of the share of recovered heat used, ahead of the recovery
+  fraction: heat use is set mainly by the size of the network relative to the source
+  (`sensitivity_heat_use.png`).
+* **Outputs**: `source_heat_used_mwh` (data-centre heat taken) and `erf` replace `used_heat_mwh`,
+  which includes heat-pump electricity and so rose when the heat pump got *less* efficient.
+* **Sobol indices** (`--method sobol`): first-order and total indices with bootstrap intervals,
+  to confirm the rank-regression ranking and show interactions (recovery fraction × utilisation).
+* **Convergence**: `sensitivity_convergence.csv` compares SRRC from N/4 and N/2 runs with N.
+
+Previous results (v0.3.0 ranges, fixed 60 GWh network), for reference:
 
 | Output | Main drivers (SRRC) |
 |---|---|
 | Total electricity, peak demand | mean utilisation (0.92), PUE (0.35); site variability (0.21) for peak only |
 | Annual PUE | PUE input (1.00); cooling threshold and slope < 0.1 |
-| Recoverable heat, heat used | heat recovery fraction (0.82), utilisation (0.56) |
+| Recoverable heat | heat recovery fraction (0.82), utilisation (0.56) |
 | Share of recovered heat used | recovery fraction (−0.74), utilisation (−0.51), heating base temperature (0.34), hot-water share (0.24) |
 | Seasonal COP | heat-pump Carnot efficiency (0.87), source temperature (0.46) |
 
-Over the sampled ranges the 5–95 % output range is: annual PUE 1.23–1.60; recoverable heat
-17–58 GWh; share of recovered heat used 65–94 %; seasonal COP 3.0–4.7. The heat recovery
-fraction, an assumption, is the largest single source of uncertainty in the heat outputs (0.4 →
-0.9 raises recoverable heat by 125 %), so measured heat-reuse data (ESIF) is the most valuable
-next validation. Users should set it from their own site's design where known.
+The heat recovery fraction is still the largest single source of uncertainty in recoverable heat;
+see "Data to validate heat reuse" below for where to test it.
+
+## 6. Data to validate heat reuse (next step)
+
+| Source | What it gives | Use in DCEM |
+|---|---|---|
+| NREL/NLR ESIF data-centre time series (DOI 10.7799/3015212) | IT, cooling, HVAC power and an `energy_reuse` (ERE) column, plus an on-site weather station | Sub-metered test of the IT/cooling split *and* a measured heat-reuse time series: the only open dataset with both. `validate_esif.py` is ready. |
+| EU data-centre database (EED Art. 12, Delegated Regulation 2024/1364); Commission report COM(2026) 500 | ERF per reporting site (aggregated publicly): ~770 sites, 67 reusing any heat, ~1.8 % of EU data-centre heat reused | Distribution check: DCEM's `erf` for sites with a known network connection should fall in the reported range of reusing sites (country averages 0.006–0.46). |
+| German data-centre register (EnEfG §13–14, published Aug 2026) | Per-site annual energy, PUE, heat reused, connected and used capacity for ~319 sites | Site-level annual test of ERF and of `base_utilization` (sites use ~35 % of capacity). Check data quality first: UBA found ~4 % of records report more heat than electricity. |
+| Operator / utility figures (Fortum Espoo, Fjernvarme Fyn Odense, Stockholm Exergi) | Annual heat delivered, heat-pump size, source temperatures | Annual benchmarks (already in §4); ask the utilities for monthly delivered heat, which tests the seasonal shape of heat use. |

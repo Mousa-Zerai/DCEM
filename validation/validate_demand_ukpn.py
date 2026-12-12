@@ -356,12 +356,43 @@ def score(model: dict, sites: pd.DataFrame, curves: dict, label: str) -> dict:
            "r_dow": float(np.corrcoef(dow, model["_dow"])[0, 1]),
            "r_month": float(np.corrcoef(mon, model["_month"])[0, 1]),
            "rmse_daily_pct": float(np.sqrt(np.nanmean((prof - model["_profile"]) ** 2)) * 100)}
+    # Baselines and per-site view. The daily swing is only a few per cent, so a small
+    # RMSE alone says little: compare with a flat profile (no daily cycle at all), and
+    # with how far individual sites sit from their own group's median curve (the
+    # floor for any single-profile model of one unknown site).
+    rmse_flat = float(np.sqrt(np.nanmean((prof - 1.0) ** 2)) * 100)
+    site_vs_model = [np.sqrt(np.nanmean((curves[n]["_profile"] - model["_profile"]) ** 2)) * 100
+                     for n in names]
+    site_vs_median = [np.sqrt(np.nanmean((curves[n]["_profile"] - prof) ** 2)) * 100
+                      for n in names]
+    out.update({
+        "rmse_flat_pct": rmse_flat,
+        "skill_vs_flat": 1.0 - out["rmse_daily_pct"] / rmse_flat if rmse_flat > 0 else np.nan,
+        "rmse_site_median_pct": float(np.nanmedian(site_vs_model)),
+        "rmse_site_floor_pct": float(np.nanmedian(site_vs_median)),
+    })
     # where does the model fall in the distribution of sites (percentile), per metric
     for k in ("daily_amp_rel", "weekend_ratio", "resid_sd", "step_sd", "tau_h", "slope_above"):
         v = g[k].dropna()
         out[f"pct_{k}"] = float((v < model[k]).mean() * 100) if len(v) else np.nan
         out[f"err_{k}"] = float((model[k] - v.median()) / abs(v.median())) * 100 if len(v) else np.nan
     return out
+
+
+def persistence_model(sites: pd.DataFrame, curves: dict, label: str) -> dict:
+    """
+    Naive baseline: predict the test year with the calibration year's median site
+    (curves and scalar metrics), no model at all. DCEM should match it on shape (it is
+    calibrated to the same median) and add what persistence cannot: other locations,
+    weather years, the IT/cooling split, heat.
+    """
+    g = sites[sites["dc_type"] == label]
+    names = g["site"]
+    m = {k: float(g[k].median()) for k in SCALARS}
+    m["_profile"] = np.nanmedian([curves[n]["_profile"] for n in names], axis=0)
+    m["_dow"] = np.nanmedian([curves[n]["_dow"] for n in names], axis=0)
+    m["_month"] = np.nanmedian([curves[n]["_month"] for n in names], axis=0)
+    return m
 
 
 def main(argv=None):
@@ -425,6 +456,11 @@ def main(argv=None):
                 rows.append({"year": y, "type": label, "source": vname,
                              **{k: m.get(k) for k in SCALARS}})
                 model_curves[(y, label, vname)] = m
+            if y == a.test_year:            # naive baseline: last year's median site
+                m = persistence_model(sites_c, curves_c, label)
+                sc = score(m, sites, curves, label)
+                scores.append({"year": y, "split": split, "type": label,
+                               "model": "persistence (calibration-year median)", **sc})
             g = sites[sites["dc_type"] == label]
             rows.append({"year": y, "type": label, "source": f"UKPN median (n={len(g)})",
                          **{k: g[k].median() for k in SCALARS}})
@@ -456,7 +492,8 @@ def main(argv=None):
     print("\n", comp[show].round(4).to_string(index=False))
     print("\n", sc[["year", "split", "type", "model", "h1_phase_data", "h1_phase_model",
                     "h1_amp_data", "h1_amp_model", "r_daily", "r_dow", "r_month",
-                    "rmse_daily_pct"]].round(3).to_string(index=False))
+                    "rmse_daily_pct", "rmse_flat_pct", "skill_vs_flat", "rmse_site_median_pct",
+                    "rmse_site_floor_pct"]].round(3).to_string(index=False))
     print("\n", sc[["year", "type", "model", "err_resid_sd", "err_step_sd", "err_tau_h",
                     "err_slope_above"]].round(1).to_string(index=False))
     print("\nCalibrated presets:", json.dumps(presets_json, indent=1))

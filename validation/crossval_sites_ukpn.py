@@ -27,7 +27,8 @@ _spec = importlib.util.spec_from_file_location("vukpn", HERE / "validate_demand_
 V = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(V)
 
-METRICS = ["rmse_daily_pct", "r_daily", "r_dow", "r_month", "err_resid_sd", "err_step_sd",
+METRICS = ["rmse_daily_pct", "rmse_flat_pct", "skill_vs_flat", "rmse_site_median_pct",
+           "rmse_site_floor_pct", "r_daily", "r_dow", "r_month", "err_resid_sd", "err_step_sd",
            "err_tau_h", "err_slope_above"]
 
 
@@ -57,12 +58,20 @@ def run(splits: int = 30, seed: int = 0, calib_year: int = 2024, test_year: int 
                 sites, curves = data[year]
                 m, _ = V.model_metrics(p, year, daily_t, weather[year])
                 sc = V.score(m, sites[sites["site"].isin(group)], curves, label)
-                rows.append({"type": label, "split": k, "test": who, "n_cal": len(cal),
-                             "n_test": len(group), **{c: sc[c] for c in METRICS}})
+                rows.append({"type": label, "split": k, "test": who, "model": "DCEM",
+                             "n_cal": len(cal), "n_test": len(group),
+                             **{c: sc[c] for c in METRICS}})
+                if who != "seen sites, unseen year":
+                    # naive baseline: the calibration half's own median site, 2024
+                    pm = V.persistence_model(sites_c[sites_c["site"].isin(cal)], curves_c, label)
+                    sb = V.score(pm, sites[sites["site"].isin(group)], curves, label)
+                    rows.append({"type": label, "split": k, "test": who,
+                                 "model": "persistence", "n_cal": len(cal),
+                                 "n_test": len(group), **{c: sb[c] for c in METRICS}})
             print(f"{label} split {k + 1}/{splits} done")
     df = pd.DataFrame(rows)
     df.to_csv(out / "ukpn_crossval_sites.csv", index=False, float_format="%.4f")
-    q = df.groupby(["type", "test"])[METRICS].quantile([0.1, 0.5, 0.9]).unstack()
+    q = df.groupby(["type", "test", "model"])[METRICS].quantile([0.1, 0.5, 0.9]).unstack()
     summary = pd.DataFrame({f"{m}": [f"{q.loc[i, (m, 0.5)]:.3g} [{q.loc[i, (m, 0.1)]:.3g}, {q.loc[i, (m, 0.9)]:.3g}]"
                                      for i in q.index] for m in METRICS}, index=q.index)
     summary.to_csv(out / "ukpn_crossval_summary.csv")
@@ -84,7 +93,8 @@ def plot(df, path):
         data, ticks = [], []
         for t in ("Co-located", "Enterprise"):
             for s in tests:
-                data.append(df[(df["type"] == t) & (df["test"] == s)][m].dropna())
+                data.append(df[(df["type"] == t) & (df["test"] == s)
+                               & (df["model"] == "DCEM")][m].dropna())
                 ticks.append(f"{t}\n{s.replace(', ', chr(10))}")
         a.boxplot(data, widths=0.6)
         a.set_xticks(range(1, len(ticks) + 1), ticks, fontsize=6.5)
