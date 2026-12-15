@@ -197,7 +197,7 @@ See [`validation/`](validation/README.md).
   network relative to the source; the heat pump by its efficiency and source temperature.
 - **Heat use**: against published schemes. Espoo: 82 % of recovered heat used (published
   ~75 %); Stockholm: all heat used in 7 months (published: 8 coldest months).
-- **Cooling and IT/cooling split**: NREL ESIF data centre (script ready; awaiting data).
+- **Cooling and energy balance**: NREL ESIF data centre (sub-meters close the overhead to 0.1%; weak free-cooling threshold at 11.0 °C wet-bulb; annual PUE predicted within 0.003). See validation/README.md.
 
 ## Scope and limitations
 

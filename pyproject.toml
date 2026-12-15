@@ -9,7 +9,7 @@ description = "Data Centre Energy Model: semi-empirical hourly/half-hourly data 
 readme = "README.md"
 license = "MIT"
 license-files = ["LICENSE"]
-authors = [{ name = "Mousa Zerai" }]   # add: email = "..."
+authors = [{ name = "Mousa Zerai", email = "M.Zerai@ed.ac.uk" }]
 requires-python = ">=3.10"
 dependencies = [
     "numpy>=1.24",
