@@ -24,6 +24,8 @@ def _add_model_args(p: argparse.ArgumentParser) -> None:
                    help="PUE in free cooling (outdoor <= 12 °C) at mean load (default 1.4); see --pue-mode")
     g.add_argument("--utilisation", type=float, default=0.65, help="mean IT utilisation 0-1")
     g.add_argument("--dc-type", choices=list(DC_TYPES), default="colocation")
+    g.add_argument("--variability", choices=["median", "low", "high"], default="median",
+                   help="site-to-site spread: 25th (low) / 75th (high) percentile UKPN site")
     g.add_argument("--idle-fraction", type=float, default=0.0,
                    help="server idle power as fraction of peak (0 = linear)")
     g.add_argument("--pue-mode", choices=["reference", "annual", "legacy"], default="reference")
@@ -34,6 +36,8 @@ def _add_model_args(p: argparse.ArgumentParser) -> None:
     g.add_argument("--hp-supply-curve", type=float, nargs=4, default=None,
                    metavar=("T_OUT_COLD", "T_SUP_COLD", "T_OUT_WARM", "T_SUP_WARM"),
                    help="weather-compensated supply temperature, e.g. -5 80 15 65")
+    g.add_argument("--hp-capacity", type=float, default=None,
+                   help="heat-pump output limit, kW (heat delivered to the network)")
     g.add_argument("--heat-demand-mwh", type=float, default=None,
                    help="annual district-heating demand; limits used heat to demand")
     g.add_argument("--seed", type=int, default=42)
@@ -48,15 +52,18 @@ def _add_model_args(p: argparse.ArgumentParser) -> None:
     o.add_argument("--no-csv", action="store_true")
     o.add_argument("--excel", action="store_true")
     o.add_argument("--plots", action="store_true")
+    o.add_argument("--vhp", action="store_true",
+                   help="also write *_vhp.csv: heat available per step for a VHP optimiser")
 
 
 def _params(a) -> DCParams:
     return DCParams(it_capacity_kw=a.it_capacity, pue=a.pue, base_utilization=a.utilisation,
-                    dc_type=a.dc_type, idle_fraction=a.idle_fraction, pue_mode=a.pue_mode,
+                    dc_type=a.dc_type, variability=a.variability, idle_fraction=a.idle_fraction,
+                    pue_mode=a.pue_mode,
                     cooling_tech=a.cooling_tech, recovery_fraction=a.recovery_fraction,
                     hp_supply_temp_c=a.hp_supply_temp,
                     hp_supply_curve=tuple(a.hp_supply_curve) if a.hp_supply_curve else None,
-                    seed=a.seed)
+                    hp_capacity_kw=a.hp_capacity, seed=a.seed)
 
 
 def _print_summary(r) -> None:
@@ -74,6 +81,8 @@ def _print_summary(r) -> None:
         print(f"  Network demand {s['heat_demand_mwh']:,.0f} MWh: used {s['used_heat_mwh']:,.0f} MWh "
               f"({s['recovered_heat_used_fraction']:.0%} of recovered heat, "
               f"{s['demand_covered_fraction']:.0%} of demand)")
+        print(f"          energy reuse: ERF {s['erf']:.3f}, ERE {s['ere']:.3f} "
+              f"(potential ERF {s['erf_potential']:.3f})")
     if "delivered_heat_mwh" in s:
         print(f"          heat pump to {s['hp_supply_temp_c']:.0f} °C (mean): "
               f"seasonal COP {s['hp_cop']:.2f}, "
@@ -119,7 +128,7 @@ def main(argv=None) -> int:
         loc_name = a.name if a.lat is not None else a.location
         r = simulate(loc_name, a.year, a.timestep, _params(a), lat=a.lat, lon=a.lon, **kw)
         _print_summary(r)
-        paths = r.save(a.out, csv=not a.no_csv, excel=a.excel, plots=a.plots)
+        paths = r.save(a.out, csv=not a.no_csv, excel=a.excel, plots=a.plots, vhp=a.vhp)
         for k, p in paths.items():
             print(f"  saved {k}: {p}")
         return 0
@@ -128,7 +137,7 @@ def main(argv=None) -> int:
         results = simulate_group(a.group, a.year, a.timestep, _params(a), **kw)
         for r in results.values():
             _print_summary(r)
-            r.save(a.out, csv=not a.no_csv, excel=a.excel, plots=a.plots)
+            r.save(a.out, csv=not a.no_csv, excel=a.excel, plots=a.plots, vhp=a.vhp)
         table = summary_table(results)
         from pathlib import Path
         Path(a.out).mkdir(parents=True, exist_ok=True)

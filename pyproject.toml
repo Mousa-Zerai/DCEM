@@ -5,11 +5,19 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "dcem"
 dynamic = ["version"]
-description = "Data Centre Energy Model: hourly/half-hourly data centre electricity demand, PUE and recoverable waste heat driven by ERA5 weather"
+description = "Data Centre Energy Model: semi-empirical hourly/half-hourly data centre electricity demand, PUE and recoverable waste heat, driven by ERA5 weather and calibrated to UK metered data"
 readme = "README.md"
 license = "MIT"
 license-files = ["LICENSE"]
-authors = [{ name = "Mousa Zerai" }]   # add: email = "..."
+authors = [
+    { name = "Mousa Zerai", email = "M.Zerai@ed.ac.uk" },
+    { name = "Mustafa F. Abdelwahed" },
+    { name = "Kaixuan Wang" },
+    { name = "Anas Algarei" },
+    { name = "Desen Kirli" },
+    { name = "Andrew Lyden" },
+]
+maintainers = [{ name = "Mousa Zerai", email = "M.Zerai@ed.ac.uk" }]
 requires-python = ">=3.10"
 dependencies = [
     "numpy>=1.24",
@@ -32,7 +40,7 @@ classifiers = [
 [project.optional-dependencies]
 excel = ["openpyxl>=3.0"]
 dev = ["pytest>=7", "pytest-cov>=4", "openpyxl>=3.0", "pyarrow>=12", "ruff>=0.6"]
-validation = ["pyarrow>=12"]
+validation = ["pyarrow>=12", "SALib>=1.4"]
 
 [project.scripts]
 dcem = "dcem.cli:main"

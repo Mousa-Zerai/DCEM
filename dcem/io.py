@@ -28,7 +28,7 @@ def _jsonable(obj):
 
 
 def save_result(result, output_dir=".", csv=True, excel=False, plots=False,
-                stem: str | None = None) -> dict:
+                stem: str | None = None, vhp: bool = False) -> dict:
     """Write the requested outputs; always writes a ``.json`` metadata file."""
     out = Path(output_dir).expanduser()
     out.mkdir(parents=True, exist_ok=True)
@@ -46,6 +46,12 @@ def save_result(result, output_dir=".", csv=True, excel=False, plots=False,
         df["datetime"] = df["datetime"].dt.strftime("%Y-%m-%dT%H:%M:%SZ")
         df.to_csv(p, index=False, float_format="%.4f")
         paths["csv"] = p
+    if vhp:
+        p = out / f"{stem}_vhp.csv"
+        v = result.vhp_table()
+        v["datetime_utc"] = v["datetime_utc"].dt.strftime("%Y-%m-%dT%H:%M:%SZ")
+        v.to_csv(p, index=False, float_format="%.4f")
+        paths["vhp"] = p
     if excel:
         paths["excel"] = save_excel(result, out / f"{stem}.xlsx")
     if plots:

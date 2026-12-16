@@ -1,5 +1,6 @@
 """
-DCEM core physics.
+DCEM core model: an energy-balance structure (IT, cooling, infrastructure, PUE,
+heat) with an IT load profile and cooling response calibrated to metered data.
 
 Chain evaluated at every time step (UTC):
 
@@ -40,7 +41,6 @@ Notes on choices that differ from the 2024/25 script (``legacy/``)
 
 from __future__ import annotations
 
-import warnings
 from dataclasses import asdict, dataclass, replace
 
 import numpy as np
@@ -78,6 +78,22 @@ DC_TYPES: dict[str, dict] = {
                 daily_fourier=None, dow_profile=None,
                 description="Academic HPC: queue-driven, more variable."),
 }
+    # Site-to-site spread: the 25th ('low') and 75th ('high') percentile UKPN sites of each
+    # type (2024), from validation/validate_demand_ukpn.py:calibrate_spread. 'median' is the
+    # preset itself. shape_scale multiplies the daily cycle; noise values replace the preset's.
+DC_VARIABILITY: dict[str, dict] = {
+    "enterprise": {
+        "low": {"noise_sd": 0.02227, "noise_tau_h": 3.937, "white_sd": 0.00405, "shape_scale": 0.87},
+        "high": {"noise_sd": 0.06846, "noise_tau_h": 12.87, "white_sd": 0.0279, "shape_scale": 1.657},
+    },
+    "colocation": {
+        "low": {"noise_sd": 0.01463, "noise_tau_h": 1.185, "white_sd": 0.0, "shape_scale": 0.751},
+        "high": {"noise_sd": 0.04348, "noise_tau_h": 10.595, "white_sd": 0.01692, "shape_scale": 1.572},
+    },
+}
+
+# Step length (h) on which white_sd is defined: the UKPN half-hourly settlement period.
+WHITE_NOISE_REF_STEP_H = 0.5
 
 COOLING_TECH = {
     # typical temperature at which waste heat is available (°C)
@@ -96,7 +112,9 @@ class DCParams:
     pue: float = 1.4
     base_utilization: float = 0.65
     dc_type: str = "colocation"               # most UK sites (UKPN: 78 of 96)
-
+    # site-to-site spread for calibrated presets: 'median' (default), 'low' or 'high'
+    # = the 25th / 75th percentile UKPN site of the type (variability and daily swing)
+    variability: str = "median"
     # IT load shape (None = take from dc_type preset)
     # Daily cycle: give daily_amplitude/peak_hour (one cosine) to override the
     # preset's two-harmonic shape, or daily_fourier directly.
@@ -183,9 +201,24 @@ class DCParams:
         if len(p.dow_profile) != 7:
             raise ValueError("dow_profile needs 7 values (Monday..Sunday)")
         p.weekend_drop = float(1.0 - np.mean(p.dow_profile[5:]) / np.mean(p.dow_profile[:5]))
+        # site-to-site spread: 'low' / 'high' = 25th / 75th percentile UKPN site
+        if p.variability not in ("median", "low", "high"):
+            raise ValueError("variability must be 'median', 'low' or 'high'")
+        spread = None
+        if p.variability != "median":
+            spread = DC_VARIABILITY.get(p.dc_type, {}).get(p.variability)
+            if spread is None:
+                raise ValueError(f"variability='{p.variability}' is only available for "
+                                 f"{sorted(DC_VARIABILITY)} (calibrated presets)")
+        own_shape = (self.daily_fourier is not None or self.daily_amplitude is not None
+                     or self.peak_hour is not None)
+        if spread and not own_shape:
+            p.daily_fourier = tuple(v * spread["shape_scale"] for v in p.daily_fourier)
+            a1, b1 = p.daily_fourier[0], p.daily_fourier[1]
+            p.daily_amplitude = float(np.hypot(a1, b1) * p.base_utilization)
         for k in ("noise_sd", "noise_tau_h", "white_sd"):
             if getattr(p, k) is None:
-                setattr(p, k, preset[k])
+                setattr(p, k, spread[k] if spread else preset[k])
         if p.source_temp_c is None:
             if p.cooling_tech not in COOLING_TECH:
                 raise ValueError(f"cooling_tech must be one of {list(COOLING_TECH)}")
@@ -212,6 +245,23 @@ def _check(p: DCParams) -> None:
         raise ValueError("pue_mode must be 'reference', 'annual' or 'legacy'")
     if not 0.0 <= p.infra_share < 1.0:
         raise ValueError("infra_share must be in [0, 1)")
+    if not 0.0 < p.it_heat_fraction <= 1.0:
+        raise ValueError("it_heat_fraction must be in (0, 1]")
+    if not 0.0 <= p.cooling_heat_fraction <= 1.0:
+        raise ValueError("cooling_heat_fraction must be in [0, 1]")
+    if not 0.0 < p.hp_carnot_efficiency <= 1.0:
+        raise ValueError("hp_carnot_efficiency must be in (0, 1]")
+    if p.hp_capacity_kw is not None and p.hp_capacity_kw <= 0:
+        raise ValueError("hp_capacity_kw must be > 0")
+    if not 0.0 <= p.u_min < p.u_max <= 1.0:
+        raise ValueError("need 0 <= u_min < u_max <= 1")
+    if p.hp_supply_curve is not None:
+        if len(p.hp_supply_curve) != 4:
+            raise ValueError("hp_supply_curve needs 4 values: (T_out_cold, T_sup_cold, "
+                             "T_out_warm, T_sup_warm)")
+        t_cold, _, t_warm, _ = p.hp_supply_curve
+        if not t_cold < t_warm:
+            raise ValueError("hp_supply_curve: T_out_cold must be below T_out_warm")
 
 
 # ── Building blocks ─────────────────────────────────────────────────────────
@@ -251,7 +301,11 @@ def utilisation_profile(index: pd.DatetimeIndex, p: DCParams, longitude: float =
         u = u + p.seasonal_amplitude * np.cos(2 * np.pi * (doy - p.seasonal_peak_doy) / 365.25)
     u = u + ar1_noise(len(index), p.noise_sd, p.noise_tau_h, dt_h, rng)
     if p.white_sd:
-        u = u + rng.normal(0.0, p.white_sd, len(index))
+        # white_sd is calibrated on half-hourly means (UKPN); a mean over a step of
+        # dt_h hours averages 2*dt_h independent half-hours, so its sd scales with
+        # sqrt(0.5/dt_h). Without this, hourly runs would carry the half-hourly noise.
+        sd = p.white_sd * np.sqrt(WHITE_NOISE_REF_STEP_H / dt_h)
+        u = u + rng.normal(0.0, sd, len(index))
     return np.clip(u, p.u_min, p.u_max)
 
 
@@ -328,11 +382,15 @@ def heat_pump(rec_kw: np.ndarray, p: DCParams, outdoor_temp_c=None):
         t_sup = np.full(len(rec_kw), t_sup[0])
     cop = heat_pump_cop(t_sup, p)
     lifted = np.isfinite(cop)
-    elec = np.where(lifted, rec_kw / np.where(lifted, cop - 1.0, 1.0), 0.0)
+    safe = np.where(lifted, cop, 2.0)
+    delivered = np.where(lifted, rec_kw * safe / (safe - 1.0), rec_kw)
+    if p.hp_capacity_kw is not None:            # the heat pump cannot deliver more
+        delivered = np.minimum(delivered, p.hp_capacity_kw)
+    elec = np.where(lifted, delivered / safe, 0.0)
     return {"hp_supply_temp_c": t_sup,
             "hp_cop": np.where(lifted, cop, np.nan),
             "hp_electricity_kw": elec,
-            "delivered_heat_kw": rec_kw + elec}
+            "delivered_heat_kw": delivered}
 
 
 # ── Main simulation ─────────────────────────────────────────────────────────
@@ -399,8 +457,6 @@ def simulate_profile(index: pd.DatetimeIndex, outdoor_temp_c: np.ndarray,
         from .heat import apply_heat_demand
         cop = None if hp is None else np.where(np.isnan(hp["hp_cop"]), np.inf, hp["hp_cop"])
         df = apply_heat_demand(df, heat_demand_kw, dt_h, cop=cop, hp_capacity_kw=p.hp_capacity_kw)
-    elif p.hp_capacity_kw is not None and hp is not None:
-        warnings.warn("hp_capacity_kw only applies when a heat demand is given", stacklevel=2)
 
     info.update({"timestep_hours": dt_h, "params": p.to_dict()})
     return df, info
@@ -447,4 +503,26 @@ def annual_summary(df: pd.DataFrame, params: DCParams, dt_h: float) -> dict:
         lifted = df["hp_cop"].notna()
         s["hp_cop"] = float(df.loc[lifted, "delivered_heat_kw"].sum() / e) if e > 0 else None
         s["hp_supply_temp_c"] = float(df["hp_supply_temp_c"].mean())
+    s.update(reuse_kpis(s))
     return s
+
+
+def reuse_kpis(s: dict) -> dict:
+    """
+    Energy-reuse KPIs from an annual summary.
+
+    ERF (ISO/IEC 30134-6, EU Delegated Regulation 2024/1364): reused energy / total
+    data-centre energy. ERE (The Green Grid): (total - reused) / IT energy.
+    The data-centre boundary is the facility meter (``total_load_kw``); the heat
+    pump is on the network side (as in Odense and Stockholm), so the reused energy
+    is the data-centre heat taken by the network, ``source_heat_used``.
+    Without a heat demand only the potential is known: ``erf_potential`` counts all
+    recoverable heat as reused (an upper bound).
+    """
+    tot, it = s["total_energy_mwh"], s["it_energy_mwh"]
+    out = {"erf_potential": s["recoverable_heat_mwh"] / tot if tot > 0 else np.nan}
+    if "source_heat_used_mwh" in s:
+        reused = s["source_heat_used_mwh"]
+        out["erf"] = reused / tot if tot > 0 else np.nan
+        out["ere"] = (tot - reused) / it if it > 0 else np.nan
+    return out

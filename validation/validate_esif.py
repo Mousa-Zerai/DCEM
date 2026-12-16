@@ -29,9 +29,10 @@ What is tested (the things UKPN meter data could not test)
 
 Usage
 -----
-    python validation/validate_esif.py --tz America/Denver
+    python validation/validate_esif.py --years 2017-2022 --fit-year 2018 --test-year 2019
     python validation/validate_esif.py --power p.parquet --weather w.parquet --temp-unit F
-Timestamps: give the time zone stated in the README (--tz); 'UTC' if already UTC.
+Timestamps in the published files are UTC (warmest hour 21 UTC = 14 MST); use --tz for
+files in local time.
 """
 
 from __future__ import annotations
@@ -64,6 +65,33 @@ def _find(pattern_words):
     return None
 
 
+# The published files differ from the catalogue README (checked December 2026): the
+# weather station columns are outdoor_air_*, ERE is in 'ere' ('energy_reuse' is empty
+# before 2023 and holds impossible negative values after), a few logger rows are
+# stamped 1970-01-01, and 'tags' / 'unit' are text labels. Timestamps are UTC.
+WEATHER_ALIASES = {"outdoor_air_temp": "outside_air_temp",
+                   "outdoor_air_humidity": "outside_air_humidity"}
+VALID_FROM = pd.Timestamp("2015-01-01", tz="UTC")
+
+
+def _tidy(df: pd.DataFrame, kind: str) -> pd.DataFrame:
+    df = df.rename(columns=WEATHER_ALIASES)
+    if kind == "power" and "ere" in df:
+        df = df.drop(columns=["energy_reuse"], errors="ignore").rename(columns={"ere": "energy_reuse"})
+    return df.drop(columns=[c for c in ("tags", "unit") if c in df])
+
+
+def parse_years(text):
+    """'2017-2022' or '2018,2019' -> list of years; None -> None."""
+    if not text:
+        return None
+    out = []
+    for part in str(text).split(","):
+        a, _, b = part.strip().partition("-")
+        out += list(range(int(a), int(b or a) + 1))
+    return out
+
+
 def _ts(df, tz):
     t = pd.to_datetime(df["ts"], utc=False)
     if t.dt.tz is None:
@@ -79,20 +107,23 @@ def stull_wet_bulb(t_c, rh):
             - 4.686035)
 
 
-def load(power_path=None, weather_path=None, tz="America/Denver", temp_unit="auto",
-         step="1h") -> pd.DataFrame:
+def load(power_path=None, weather_path=None, tz="UTC", temp_unit="auto",
+         step="1h", years=None) -> pd.DataFrame:
     power_path = power_path or _find(["pue"])
     weather_path = weather_path or _find(["outside"])
     if not power_path or not weather_path:
         raise SystemExit("ESIF files not found in data/raw/esif/ (power: *PUE*, weather: *outside*). "
                          "See the docstring.")
-    pw, wx = _read(power_path), _read(weather_path)
+    pw, wx = _tidy(_read(power_path), "power"), _tidy(_read(weather_path), "weather")
     pw["utc"], wx["utc"] = _ts(pw, tz), _ts(wx, tz)
+    pw, wx = pw[pw["utc"] >= VALID_FROM], wx[wx["utc"] >= VALID_FROM]
     num = lambda d: d.drop(columns=[c for c in d.columns if c in ("ts", "day")]).set_index("utc") \
         .apply(pd.to_numeric, errors="coerce")  # noqa: E731
     p = num(pw).resample(step).mean()
     w = num(wx).resample(step).mean()
     df = p.join(w, how="inner")
+    if years:
+        df = df[df.index.year.isin(years)]
     t = df["outside_air_temp"]
     if temp_unit == "F" or (temp_unit == "auto" and t.quantile(0.99) > 45):
         df["outside_air_temp"] = (t - 32) * 5 / 9
@@ -100,7 +131,7 @@ def load(power_path=None, weather_path=None, tz="America/Denver", temp_unit="aut
     else:
         unit = "C"
     df["t_wb"] = stull_wet_bulb(df["outside_air_temp"], df["outside_air_humidity"])
-    df.attrs.update(power=power_path, weather=weather_path, tz=tz, temp_unit=unit)
+    df.attrs.update(power=power_path, weather=weather_path, tz=tz, temp_unit=unit, years=years)
     # physical sanity filters
     df = df[(df["it_power_kw"] > 0) & (df["pue"].between(1.0, 2.0))]
     return df.dropna(subset=["it_power_kw", "cooling_kw", "outside_air_temp"])
@@ -124,11 +155,40 @@ def hinge_fit(x, y, grid=GRID_TB):
         if best is None or sse < best[0]:
             best = (sse, tb, c)
     sse, tb, c = best
-    r2 = 1 - sse / float(((y - y.mean()) ** 2).sum())
+    sst = float(((y - y.mean()) ** 2).sum())
+    r2 = 1 - sse / sst
+    # no-hinge baseline: a straight line in temperature. A hinge is only supported if it
+    # explains clearly more than this (a grid search always returns *some* threshold).
+    A1 = np.column_stack([np.ones(len(x)), x])
+    c1, *_ = np.linalg.lstsq(A1, y, rcond=None)
+    r2_lin = 1 - float(((A1 @ c1 - y) ** 2).sum()) / sst
     # relative slopes: per °C, as a fraction of the value at the threshold
     return {"t_base_c": float(tb), "level_at_tb": float(c[0]), "slope_above_abs": float(c[2]),
             "slope_below_abs": float(c[1]), "slope_above_rel": float(c[2] / c[0]),
-            "slope_below_rel": float(c[1] / c[0]), "r2": float(r2), "n": int(len(x))}
+            "slope_below_rel": float(c[1] / c[0]), "r2": float(r2), "r2_linear": float(r2_lin),
+            "r2_gain_over_linear": float(r2 - r2_lin), "n": int(len(x))}
+
+
+def hinge_bootstrap(x, y, blocks, n_boot=200, seed=0, grid=GRID_TB):
+    """
+    Block bootstrap of the hinge (resampling whole blocks, e.g. calendar months, to keep
+    the autocorrelation): 5-95 % intervals for the threshold and the relative slope above.
+    A wide threshold interval means the data do not pin down a free-cooling threshold.
+    """
+    x, y, blocks = np.asarray(x, float), np.asarray(y, float), np.asarray(blocks)
+    ids = np.unique(blocks)
+    groups = {b: np.flatnonzero(blocks == b) for b in ids}
+    rng = np.random.default_rng(seed)
+    tb, sl = [], []
+    for _ in range(n_boot):
+        pick = np.concatenate([groups[b] for b in rng.choice(ids, len(ids), replace=True)])
+        h = hinge_fit(x[pick], y[pick], grid)
+        tb.append(h["t_base_c"])
+        sl.append(h["slope_above_rel"])
+    q = lambda v: np.nanpercentile(v, [5, 95])  # noqa: E731
+    (t5, t95), (s5, s95) = q(tb), q(sl)
+    return {"t_base_p05": float(t5), "t_base_p95": float(t95),
+            "slope_above_rel_p05": float(s5), "slope_above_rel_p95": float(s95), "n_boot": n_boot}
 
 
 def overhead_columns(df):
@@ -165,6 +225,8 @@ def driven_prediction(df_fit, df_test, temp_col, tb, slope_above, slope_below):
                  cooling_t_base_c=tb, cooling_slope_above=slope_above, cooling_slope_below=slope_below,
                  infra_share=min(max(infra_share, 0.0), 0.95), noise_sd=0, white_sd=0,
                  temp_factor_min=0.0, temp_factor_max=5.0)
+    # naive baseline: the fit year's overhead ratio (overhead / IT) applied to the test IT
+    ratio_fit = float((cool_fit + infra_fit).sum() / df_fit["it_power_kw"].sum())
     out = {}
     for name, d in (("fit", df_fit), ("test", df_test)):
         idx = pd.DatetimeIndex(d.index)
@@ -182,6 +244,13 @@ def driven_prediction(df_fit, df_test, temp_col, tb, slope_above, slope_below):
             "annual_pue_obs": float(1 + obs.sum() / d["it_power_kw"].sum()),
             "annual_pue_model": float(1 + mod.sum() / d["it_power_kw"].sum()),
         }
+        base = ratio_fit * d["it_power_kw"].to_numpy()
+        out[name].update({
+            "annual_pue_persistence": 1 + ratio_fit,
+            "overhead_bias_persistence_pct": float((base.sum() - obs.sum()) / obs.sum() * 100),
+            "overhead_r2_persistence": float(1 - ((base - obs) ** 2).sum()
+                                             / ((obs - obs.mean()) ** 2).sum()),
+        })
     return out, p
 
 
@@ -201,20 +270,55 @@ def heat_reuse(df):
     return tot, m
 
 
+def heat_reuse_by_year(df):
+    """Reused heat / IT energy and mean PUE, ERE, IT per year."""
+    if "energy_reuse" not in df:
+        return None
+    reuse_kw = ((df["pue"] - df["energy_reuse"]) * df["it_power_kw"]).clip(lower=0)
+    g = df.index.year
+    return pd.DataFrame({"hours": df["it_power_kw"].groupby(g).size(),
+                         "mean_it_kw": df["it_power_kw"].groupby(g).mean(),
+                         "pue": (df["pue"] * df["it_power_kw"]).groupby(g).sum()
+                         / df["it_power_kw"].groupby(g).sum(),
+                         "ere": (df["energy_reuse"] * df["it_power_kw"]).groupby(g).sum()
+                         / df["it_power_kw"].groupby(g).sum(),
+                         "reuse_share_of_it": reuse_kw.groupby(g).sum() / df["it_power_kw"].groupby(g).sum(),
+                         "mean_reuse_kw": reuse_kw.groupby(g).mean()})
+
+
+def heat_reuse_month_by_year(df):
+    """Reused heat / IT energy for each month of each year (rows: year, columns: month).
+    Pooling all years mixes years with very different reuse levels and gaps; this shows
+    whether a seasonal (space-heating) pattern holds within years."""
+    if "energy_reuse" not in df:
+        return None
+    reuse_kw = ((df["pue"] - df["energy_reuse"]) * df["it_power_kw"]).clip(lower=0)
+    key = [df.index.year, df.index.month]
+    share = reuse_kw.groupby(key).sum() / df["it_power_kw"].groupby(key).sum()
+    return share.unstack()
+
+
 # ── Main ───────────────────────────────────────────────────────────────────
 
 def main(argv=None):
     ap = argparse.ArgumentParser(description="ESIF cooling / PUE / heat-reuse validation")
     ap.add_argument("--power")
     ap.add_argument("--weather")
-    ap.add_argument("--tz", default="America/Denver", help="time zone of 'ts' (see README)")
+    ap.add_argument("--tz", default="UTC", help="time zone of 'ts' (published files: UTC)")
+    ap.add_argument("--years", default=None,
+                    help="years to analyse, e.g. 2017-2022 (one operating regime; IT and PUE "
+                         "changed with the new HPC system in 2023-24)")
+    ap.add_argument("--fit-year", type=int, default=None, help="driven prediction: fit year")
+    ap.add_argument("--test-year", type=int, default=None, help="driven prediction: test year")
     ap.add_argument("--temp-unit", choices=["auto", "C", "F"], default="auto")
+    ap.add_argument("--bootstrap", type=int, default=200,
+                    help="block-bootstrap resamples (by calendar month) for hinge intervals; 0 = off")
     ap.add_argument("--out", default=str(OUT))
     a = ap.parse_args(argv)
     out = Path(a.out)
     out.mkdir(parents=True, exist_ok=True)
 
-    df = load(a.power, a.weather, a.tz, a.temp_unit)
+    df = load(a.power, a.weather, a.tz, a.temp_unit, years=parse_years(a.years))
     years = sorted(set(df.index.year))
     counts = df.groupby(df.index.year).size()
     full = [y for y in years if counts[y] > 0.8 * 8760]
@@ -224,12 +328,17 @@ def main(argv=None):
 
     cool, infra = overhead_columns(df)
     df["cool_over_it"] = cool / df["it_power_kw"]
+    blocks = df.index.year * 100 + df.index.month
     rows = []
     for col, label in (("outside_air_temp", "dry-bulb"), ("t_wb", "wet-bulb")):
         h = hinge_fit(df[col], df["cool_over_it"])
+        if a.bootstrap:
+            h.update(hinge_bootstrap(df[col], df["cool_over_it"], blocks, a.bootstrap))
         rows.append({"driver": label, **h})
+        ci = (f", T_b 5-95 % [{h['t_base_p05']:.1f}, {h['t_base_p95']:.1f}]" if a.bootstrap else "")
         print(f"cooling/IT vs {label}: T_b {h['t_base_c']:.1f} °C, slope above {h['slope_above_rel']*100:.2f} %/°C, "
-              f"below {h['slope_below_rel']*100:.2f} %/°C, R² {h['r2']:.2f}")
+              f"below {h['slope_below_rel']*100:.2f} %/°C, R² {h['r2']:.3f} "
+              f"(straight line {h['r2_linear']:.3f}){ci}")
     hinge = pd.DataFrame(rows)
     hinge.to_csv(out / "esif_cooling_hinge.csv", index=False, float_format="%.5f")
 
@@ -237,20 +346,37 @@ def main(argv=None):
     pd.Series(split).to_csv(out / "esif_power_split.csv", header=["value"])
     print("power split:", {k: round(v, 3) for k, v in split.items()})
 
-    best = hinge.loc[hinge["r2"].idxmax()]
-    col = "outside_air_temp" if best["driver"] == "dry-bulb" else "t_wb"
+    if a.fit_year and a.test_year:
+        full = [a.fit_year, a.test_year]
     if len(full) >= 2:
         fit_y, test_y = full[-2], full[-1]
-        pred, p = driven_prediction(df[df.index.year == fit_y], df[df.index.year == test_y], col,
+        d_fit = df[df.index.year == fit_y]
+        # driver and hinge from the fit year only: the test year must stay unseen
+        fits = {lab: hinge_fit(d_fit[c], d_fit["cool_over_it"])
+                for c, lab in (("outside_air_temp", "dry-bulb"), ("t_wb", "wet-bulb"))}
+        lab = max(fits, key=lambda k: fits[k]["r2"])
+        best = fits[lab]
+        col = "outside_air_temp" if lab == "dry-bulb" else "t_wb"
+        pred, p = driven_prediction(d_fit, df[df.index.year == test_y], col,
                                     best["t_base_c"], best["slope_above_rel"], best["slope_below_rel"])
+        best = {"driver": lab, **best}
         print(f"driven prediction ({best['driver']}), fit {fit_y} -> test {test_y}:", pred)
-        pd.DataFrame(pred).T.to_csv(out / "esif_driven_prediction.csv", float_format="%.5f")
+        pt = pd.DataFrame(pred).T
+        pt["year"] = [fit_y, test_y]
+        pt["driver"], pt["hinge_t_base_c"] = best["driver"], best["t_base_c"]
+        pt["hinge_slope_above_rel"] = best["slope_above_rel"]
+        pt.to_csv(out / "esif_driven_prediction.csv", float_format="%.5f")
 
     reuse, monthly = heat_reuse(df)
     if reuse:
         print("heat reuse:", {k: round(v, 3) for k, v in reuse.items()})
         pd.Series(reuse).to_csv(out / "esif_heat_reuse.csv", header=["value"])
         monthly.to_csv(out / "esif_heat_reuse_monthly.csv", float_format="%.4f")
+        by_year = heat_reuse_by_year(df)
+        by_year.to_csv(out / "esif_heat_reuse_by_year.csv", float_format="%.4f")
+        heat_reuse_month_by_year(df).to_csv(out / "esif_heat_reuse_month_by_year.csv",
+                                             float_format="%.4f")
+        print("heat reuse by year:\n", by_year.round(3).to_string())
 
     plot(df, hinge, monthly, out / "esif_validation.png")
     print(f"Results written to {out}")

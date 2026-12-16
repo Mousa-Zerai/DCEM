@@ -1,0 +1,10 @@
+,value
+annual_pue_energy_weighted,1.03224383595326
+mean_it_kw,1107.1414944157655
+share_cooling_of_overhead,0.2967481576547617
+share_pumps_of_overhead,0.35667345451401056
+share_hvac_of_overhead,0.2522501885348737
+share_plug_light_of_overhead,0.09369321094712746
+share_unaccounted_of_overhead,0.0006349883492264807
+plug_light_cv,0.6048478408373625
+it_cv,0.22743834879890681

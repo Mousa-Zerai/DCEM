@@ -212,3 +212,8 @@ __marimo__/
 data/raw/
 *.xlsx
 .DS_Store
+
+# outputs written by the example notebooks
+examples/results/
+examples/*.csv
+validation/results/fig3_ukpn_validation.*

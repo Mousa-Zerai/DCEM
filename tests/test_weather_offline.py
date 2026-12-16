@@ -17,7 +17,7 @@ def _fake_archive(params):
     start = pd.Timestamp(params["start_date"])
     end = pd.Timestamp(params["end_date"]) + pd.Timedelta(hours=23)
     idx = pd.date_range(start, end, freq="1h")
-    doy = idx.dayofyear.to_numpy()
+    doy = idx.day_of_year.to_numpy()
     temp = 9 - 6 * np.cos(2 * np.pi * (doy - 15) / 365) + 3 * np.cos(2 * np.pi * (idx.hour - 15) / 24)
     return {"hourly": {"time": idx.strftime("%Y-%m-%dT%H:%M").tolist(),
                        "temperature_2m": temp.round(2).tolist(),

@@ -1,7 +1,7 @@
 """
 DCEM: Data Centre Energy Model.
 
-Open, physics-based hourly / half-hourly profiles of data centre electricity
+Open, semi-empirical hourly/ half-hourly profiles of data centre electricity
 demand, cooling, PUE, waste heat and recoverable heat, driven by ERA5 weather.
 
 Quick start
@@ -13,16 +13,25 @@ Quick start
 >>> r.save("results", csv=True, excel=True, plots=True)
 """
 
-__version__ = "0.2.0"
+__version__ = "0.3.0"
 
-from .api import Result, simulate, simulate_group, summary_table  # noqa: E402
+from .api import Ensemble, Result, simulate, simulate_ensemble, simulate_group, summary_table  # noqa: E402
 from .locations import GROUP_DESCRIPTIONS, Location, list_locations, resolve_location  # noqa: E402
-from .model import COOLING_TECH, DC_TYPES, DCParams, annual_summary, simulate_profile  # noqa: E402
+from .model import (  # noqa: E402
+    COOLING_TECH,
+    DC_TYPES,
+    DC_VARIABILITY,
+    DCParams,
+    annual_summary,
+    reuse_kpis,
+    simulate_profile,
+)
 from .weather import WeatherData, get_weather  # noqa: E402
 
 __all__ = [
-    "simulate", "simulate_group", "summary_table", "Result",
-    "DCParams", "DC_TYPES", "COOLING_TECH", "simulate_profile", "annual_summary",
+    "simulate", "simulate_group", "simulate_ensemble", "summary_table", "Result", "Ensemble",
+    "DCParams", "DC_TYPES", "DC_VARIABILITY", "COOLING_TECH",
+    "simulate_profile", "annual_summary", "reuse_kpis",
     "Location", "list_locations", "resolve_location", "GROUP_DESCRIPTIONS",
     "get_weather", "WeatherData", "__version__",
 ]

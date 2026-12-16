@@ -23,6 +23,11 @@ Heat balance per step (heat pump case; without a heat pump COP is infinite)
     heat-pump electricity             P_hp = U / COP
     source heat taken from the DC     S = U − P_hp      (≤ Q_rec)
     surplus (rejected to air)         Q_rec − S
+
+Columns: ``used_heat_kw`` is U (heat delivered to the network, at network
+temperature, *including* the heat-pump electricity); ``source_heat_used_kw`` is S
+(data-centre heat actually taken). Use S for the data centre's energy reuse (ERF)
+and U for the network's heat supply.
 """
 
 from __future__ import annotations
@@ -88,6 +93,7 @@ def apply_heat_demand(df: pd.DataFrame, demand_kw, dt_h: float, cop=None,
     source = used - p_hp
     out["heat_demand_kw"] = d
     out["used_heat_kw"] = used
+    out["source_heat_used_kw"] = source
     out["unmet_demand_kw"] = d - used
     out["surplus_heat_kw"] = q_rec - source
     if cop is not None:
@@ -103,9 +109,11 @@ def heat_use_summary(df: pd.DataFrame, dt_h: float) -> dict:
     surplus = mwh("surplus_heat_kw")
     dem = mwh("heat_demand_kw")
     used = mwh("used_heat_kw")
+    src = mwh("source_heat_used_kw") if "source_heat_used_kw" in df else rec - surplus
     return {
         "heat_demand_mwh": dem,
         "used_heat_mwh": used,
+        "source_heat_used_mwh": src,
         "surplus_heat_mwh": surplus,
         "recovered_heat_used_fraction": (rec - surplus) / rec if rec > 0 else np.nan,
         "demand_covered_fraction": used / dem if dem > 0 else np.nan,

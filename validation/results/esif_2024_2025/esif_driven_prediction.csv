@@ -1,0 +1,3 @@
+,overhead_rmse_kw,overhead_bias_pct,overhead_r2,pue_rmse,annual_pue_obs,annual_pue_model,annual_pue_persistence,overhead_bias_persistence_pct,overhead_r2_persistence,year,driver,hinge_t_base_c,hinge_slope_above_rel
+fit,81.18012,-8.97272,-0.22008,0.06047,1.07057,1.06424,1.07057,0.00000,-0.72504,2024,dry-bulb,15.00000,0.00483
+test,38.47754,-1.24063,-6.67277,0.02263,1.06498,1.06417,1.07057,8.60401,-1.74775,2025,dry-bulb,15.00000,0.00483
