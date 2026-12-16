@@ -79,7 +79,7 @@ _REGISTRY: list[Location] = [
     # Named case-study site
     _loc("cockenzie", "Cockenzie (East Lothian)", 55.9690, -2.9650,
          "East Lothian", ["ESES_SITES"],
-         "Former Cockenzie power station site: Deliverable 4 case study."),
+         "Former Cockenzie power station site: case-study site of the City-Region project."),
 
     # Six main cities (Edinburgh already above)
     _loc("glasgow", "Glasgow", 55.8642, -4.2518, "Glasgow City",
