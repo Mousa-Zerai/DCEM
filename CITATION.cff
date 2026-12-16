@@ -13,6 +13,21 @@ authors:
     given-names: Mousa
     affiliation: "School of Engineering, University of Edinburgh"
     orcid: "https://orcid.org/0000-0002-8642-1927"
+  - family-names: Abdelwahed
+    given-names: Mustafa F.
+    affiliation: "School of Computer Science, University of St Andrews"
+  - family-names: Wang
+    given-names: Kaixuan
+    affiliation: "University of St Andrews; University of Oxford"
+  - family-names: Algarei
+    given-names: Anas
+    affiliation: "University of Edinburgh"
+  - family-names: Kirli
+    given-names: Desen
+    affiliation: "University of Edinburgh"
+  - family-names: Lyden
+    given-names: Andrew
+    affiliation: "University of Edinburgh"
 version: 0.3.0
 date-released: "2026-12-10"
 license: MIT
@@ -25,3 +40,4 @@ keywords:
   - virtual heat plant
   - PUE
   - ERA5
+  - regional energy planning
