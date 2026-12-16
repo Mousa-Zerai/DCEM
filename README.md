@@ -8,7 +8,9 @@ data from 82 UK data centres** and tested on sites and a year not used for calib
 needs no operational data from your site, so researchers can add a realistic data centre,
 existing or planned, to energy-system, grid, district-heating and Virtual Heat Plant (VHP) models.
 
-Developed as part of Virtual Heat Plant research at the University of Edinburgh.
+Developed at the University of Edinburgh, first for Virtual Heat Plant research and then within the
+project *A City-Region Approach to Energy Transition and Economic Growth*, for East Lothian Council
+and the Edinburgh and South East Scotland (ESES) City Region partners.
 
 ![Example: East Lothian, 2024](docs/example_east_lothian_2024.png)
 
@@ -184,10 +186,10 @@ See [`validation/`](validation/README.md).
 - **Weather input**: ERA5 vs 8 Met Office stations in Scotland (2015–2024), monthly mean
   bias +0.43 °C, RMSE 0.78 °C, r = 0.988.
 - **Electricity demand**: UK Power Networks metered data from 82 data centres (83 in the 2025 test year). Calibrated
-  on 2024, tested on 2025: whole-site daily profile within 0.34 % RMSE (co-located) and
+  on 2024, tested on 2025: whole-site daily profile within 0.34 % RMSE (colocation) and
   0.71 % (enterprise); day-of-week r = 0.90–0.96; seasonal r = 0.86–0.93; short-term
   variability within 8–21 %.
-- **Transfer to unseen sites** (30 random 50/50 site splits): co-located sites not used for
+- **Transfer to unseen sites** (30 random 50/50 site splits): colocation sites not used for
   calibration, in a later year, 0.34 % RMSE (10–90 %: 0.22–0.49 %). The enterprise preset (16
   sites) transfers less well: 0.82 % (0.59–2.06 %); use `variability="low"` / `"high"` to show
   the range.
@@ -197,7 +199,7 @@ See [`validation/`](validation/README.md).
   network relative to the source; the heat pump by its efficiency and source temperature.
 - **Heat use**: against published schemes. Espoo: 82 % of recovered heat used (published
   ~75 %); Stockholm: all heat used in 7 months (published: 8 coldest months).
-- **Cooling and energy balance**: NREL ESIF data centre (sub-meters close the overhead to 0.1%; weak free-cooling threshold at 11.0 °C wet-bulb; annual PUE predicted within 0.003). See validation/README.md.
+- **Cooling and energy balance**: ESIF data centre at the US National Laboratory of the Rockies (formerly NREL): sub-meters close the overhead to 0.1 %; weak free-cooling threshold at 11.0 °C wet-bulb; annual overhead in an unseen year comparable to a persistence baseline. See validation/README.md.
 
 ## Scope and limitations
 
@@ -209,7 +211,7 @@ metered data. What that does and does not cover:
   variability) for UK colocation and enterprise sites, on sites and a year not used for
   calibration. Not validated: the absolute level (set by your PUE and utilisation inputs), the
   IT/cooling split at air-cooled sites, and other countries' operating patterns. One sub-metered,
-  liquid-cooled HPC site (NREL ESIF) closes DCEM's energy balance and gives measured heat reuse,
+  liquid-cooled HPC site (ESIF, National Laboratory of the Rockies) closes DCEM's energy balance and gives measured heat reuse,
   but its overhead barely follows weather, so it does not test the cooling response.
 - The heat-side parameters (`recovery_fraction`, `cooling_heat_fraction`, source temperature) are
   design assumptions; set them from the site where possible.
@@ -250,6 +252,15 @@ See [`CONTRIBUTING.md`](CONTRIBUTING.md). Bug reports and validation data are we
 Weather: ERA5 (Hersbach et al., 2020) via [Open-Meteo](https://open-meteo.com) (CC BY 4.0).
 Code: MIT licence, see `LICENSE`.
 
-## Author
+## Authors
 
-Mousa Zerai, University of Edinburgh
+Mousa Zerai (lead developer), University of Edinburgh; with Mustafa F. Abdelwahed (University of
+St Andrews), Kaixuan Wang (University of St Andrews and University of Oxford), Anas Algarei,
+Desen Kirli and Andrew Lyden (University of Edinburgh).
+
+## Acknowledgements and funding
+
+DCEM is part of the project *A City-Region Approach to Energy Transition and Economic Growth*,
+led by the University of Edinburgh for East Lothian Council and the ESES City Region partners.
+Validation data: UK Power Networks, National Laboratory of the Rockies, Met Office.
+Weather: ECMWF ERA5 via Open-Meteo.
