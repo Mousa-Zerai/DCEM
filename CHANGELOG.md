@@ -38,6 +38,7 @@
 - ESIF after review: hinge vs straight line and block-bootstrap intervals; driver and hinge fitted on
   the fit year only (no test-year leakage); persistence baseline; reuse per month within each year.
 - `vhp_table()` with a heat demand returned the heat dispatched, not the heat available: fixed.
+- `vhp_table()` now respects the heat exchanger capacity limit for direct heat use.
 - Sobol rerun with N = 1,024 (15,360 runs): intervals at most ±0.07 (from ±0.13), same ranking.
 - Example notebooks saved with their outputs.
 

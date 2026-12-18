@@ -44,9 +44,9 @@ class Result:
         ``heat_available_source_kw``   data-centre heat at the source temperature
         ``heat_source_temp_c``         its temperature
         ``heat_available_supply_kw``   heat deliverable at network supply temperature
-                                       (through the heat pump if one is set, capped by
-                                       ``hp_capacity_kw``); equals the source heat for
-                                       direct use
+                                       after any temperature lift, limited by
+                                       ``hp_capacity_kw`` for both heat pumps and
+                                       direct-use heat exchangers
         ``supply_temp_c``, ``hp_cop``  network supply temperature and heat-pump COP
         ``hp_electricity_per_heat``    heat-pump electricity per kWh delivered (1/COP)
         ``dc_electricity_kw``          data-centre electricity (facility meter, no heat pump)
@@ -74,11 +74,11 @@ class Result:
             # from the source heat (lift, then the capacity cap, as in model.heat_pump).
             safe = np.where(lifted, cop, 2.0)
             avail = np.where(lifted, rec * safe / (safe - 1.0), rec)
-            if p.get("hp_capacity_kw") is not None:
-                avail = np.minimum(avail, p["hp_capacity_kw"])
-            out["heat_available_supply_kw"] = avail
         else:
-            out["heat_available_supply_kw"] = rec
+            avail = rec
+        if p.get("hp_capacity_kw") is not None:
+            avail = np.minimum(avail, p["hp_capacity_kw"])
+        out["heat_available_supply_kw"] = avail
         return out
 
 
