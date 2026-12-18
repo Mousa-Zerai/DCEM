@@ -71,6 +71,21 @@ def test_vhp_table_without_heat_pump():
     assert len(v) == 8760
 
 
+@pytest.mark.parametrize("demand_kw", [None, 100.0, 2000.0])
+def test_direct_use_vhp_respects_capacity_before_dispatch(demand_kw):
+    # At 40% recovery this alternating IT load yields 400 or 1,000 kW at source.
+    it = np.tile([1000.0, 2500.0], 4380)
+    demand = None if demand_kw is None else np.full(len(it), demand_kw)
+    r = run(it_capacity_kw=3000, it_kw=it, cooling_heat_fraction=0.0,
+            recovery_fraction=0.4, hp_capacity_kw=500.0, heat_demand=demand)
+    v = r.vhp_table()
+    expected = np.minimum(0.4 * it, 500.0)
+    np.testing.assert_allclose(v["heat_available_source_kw"], 0.4 * it)
+    np.testing.assert_allclose(v["heat_available_supply_kw"], expected)
+    if demand is not None:
+        np.testing.assert_allclose(r.profile["used_heat_kw"], np.minimum(expected, demand))
+
+
 def test_vhp_table_with_heat_pump_and_capacity():
     r = run(hp_supply_curve=(-5, 80, 15, 65))
     v = r.vhp_table()
